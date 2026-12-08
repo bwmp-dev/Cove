@@ -66,7 +66,7 @@ func ValidateFileSecrets(secrets []FileSecret) error {
 
 func (e *Engine) prepareFileSecrets(ctx context.Context, r Request, dir string, args, env []string) (string, error) {
 	output := &limitedBuffer{Limit: 2 << 20}
-	if err := e.Run(ctx, dir, append(append([]string{}, args...), "config", "--format", "json"), env, output); err != nil {
+	if err := e.Run(ctx, dir, append(append([]string{}, args...), "--profile", "*", "config", "--format", "json"), env, output); err != nil {
 		return "", err
 	}
 	var config map[string]any

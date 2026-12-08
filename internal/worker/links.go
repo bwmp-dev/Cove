@@ -1058,7 +1058,7 @@ func (e *Engine) prepareLinks(ctx context.Context, r Request, dir string, args, 
 		return "", false, err
 	}
 	resolved := &limitedBuffer{Limit: 2 << 20}
-	if err = e.Run(ctx, dir, append(append([]string{}, args...), "config", "--format", "json"), env, resolved); err != nil {
+	if err = e.Run(ctx, dir, append(append([]string{}, args...), "--profile", "*", "config", "--format", "json"), env, resolved); err != nil {
 		return "", false, errors.New("could not resolve Compose for private connections")
 	}
 	var config map[string]any

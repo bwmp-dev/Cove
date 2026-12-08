@@ -114,7 +114,7 @@ func (e *Engine) preparePrivateNetwork(ctx context.Context, r Request, dir strin
 		return "", errors.New("Tailscale private networking requires /dev/net/tun on the worker")
 	}
 	resolved := &limitedBuffer{Limit: 2 << 20}
-	if err := e.Run(ctx, dir, append(append([]string{}, args...), "config", "--format", "json"), env, resolved); err != nil {
+	if err := e.Run(ctx, dir, append(append([]string{}, args...), "--profile", "*", "config", "--format", "json"), env, resolved); err != nil {
 		return "", errors.New("could not resolve private networking configuration")
 	}
 	var config map[string]any

@@ -115,7 +115,7 @@ func (e *Engine) prepareLimits(ctx context.Context, r Request, dir string, args,
 		return "", err
 	}
 	resolved := &limitedBuffer{Limit: 2 * 1024 * 1024}
-	if err := e.Run(ctx, dir, append(append([]string{}, args...), "config", "--format", "json"), env, resolved); err != nil {
+	if err := e.Run(ctx, dir, append(append([]string{}, args...), "--profile", "*", "config", "--format", "json"), env, resolved); err != nil {
 		return "", err
 	}
 	var config map[string]any
