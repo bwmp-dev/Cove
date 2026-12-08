@@ -4,6 +4,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      worker_only:
+        description: Publish only immutable worker images, without advancing shared channels
+        type: boolean
+        default: false
+      expected_revision:
+        description: Exact main commit required for worker-only publication
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -23,6 +32,12 @@ jobs:
       COVE_TEST_DATABASE_URL: postgres://postgres:cove-ci-only@localhost:5432/cove_test?sslmode=disable
     steps:
       - uses: actions/checkout@v6
+      - name: Check explicit worker publication source
+        if: github.event_name == 'workflow_dispatch' && inputs.worker_only
+        env:
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] && [ "$EXPECTED_REVISION" = "$GITHUB_SHA" ] || { echo 'Worker publication requires the expected main commit.'; exit 1; }
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -37,6 +52,7 @@ jobs:
       - run: python3 scripts/test-offline-bundle.py
       - run: python3 scripts/test-update-panel.py
       - run: python3 scripts/test-worker-update.py
+      - run: python3 scripts/test-worker-pin.py
       - run: python3 scripts/test-install.py
       - run: sh -n scripts/install-auto-update.sh && sh -n scripts/install.sh && sh -n scripts/configure.sh
       - run: go test -race ./... -timeout 30m
@@ -45,7 +61,7 @@ jobs:
         working-directory: terraform-provider-cove
   release-please:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[worker-only]')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,6 +75,7 @@ jobs:
         id: release
   beta-images:
     needs: test
+    if: "!(github.event_name == 'push' && contains(github.event.head_commit.message, '[worker-only]')) && !(github.event_name == 'workflow_dispatch' && inputs.worker_only)"
     uses: ./.github/workflows/images.yml
     permissions:
       contents: read
@@ -69,6 +86,20 @@ jobs:
       version: beta-${{ github.sha }}
       revision: ${{ github.sha }}
       publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+  worker-images:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.worker_only
+    uses: ./.github/workflows/images.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    with:
+      channel: beta
+      version: beta-${{ github.sha }}
+      revision: ${{ github.sha }}
+      publish: true
+      worker_only: true
   release-images:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'

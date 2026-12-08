@@ -14,6 +14,9 @@ on:
       publish:
         required: true
         type: boolean
+      worker_only:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -25,7 +28,7 @@ jobs:
       id-token: write
     strategy:
       matrix:
-        target: [panel, worker]
+        target: ${{ fromJSON(inputs.worker_only && '["worker"]' || '["panel","worker"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,10 +66,13 @@ jobs:
           REVISION_TIME: ${{ steps.names.outputs.revision_time }}
           SOURCE_GENERATION: ${{ steps.names.outputs.generation }}
           SOURCE_ROOT: ${{ steps.names.outputs.root }}
+          WORKER_ONLY: ${{ inputs.worker_only }}
         run: |
           for arch in amd64 arm64; do
             docker buildx build --target binaries --platform "linux/$arch" --build-arg "BUILD_VERSION=$VERSION" --build-arg "BUILD_REVISION=$REVISION" --build-arg "BUILD_CHANNEL=$CHANNEL" --build-arg "BUILD_REVISION_TIME=$REVISION_TIME" --build-arg "BUILD_SOURCE_GENERATION=$SOURCE_GENERATION" --build-arg "BUILD_SOURCE_ROOT=$SOURCE_ROOT" --output "type=local,dest=/tmp/cove-binaries-$arch" .
-            cosign sign-blob --yes --bundle "release-signatures/cove-linux-$arch.sigstore.json" "/tmp/cove-binaries-$arch/cove"
+            if [ "$WORKER_ONLY" != true ]; then
+              cosign sign-blob --yes --bundle "release-signatures/cove-linux-$arch.sigstore.json" "/tmp/cove-binaries-$arch/cove"
+            fi
           done
           for arch in amd64 arm64; do
             cosign sign-blob --yes --bundle "release-signatures/cove-worker-linux-$arch.sigstore.json" "/tmp/cove-binaries-amd64/cove-worker-linux-$arch"
@@ -107,7 +113,7 @@ jobs:
         run: cosign sign --yes "$IMAGE@$DIGEST"
   promote:
     needs: images
-    if: inputs.publish
+    if: inputs.publish && !inputs.worker_only
     runs-on: ubuntu-latest
     permissions:
       contents: read
