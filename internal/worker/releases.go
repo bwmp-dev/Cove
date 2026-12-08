@@ -195,6 +195,19 @@ func (e *Engine) captureRelease(ctx context.Context, r Request, dir string, args
 	if err := e.Run(ctx, dir, append(append([]string{}, args...), "config", "--format", "json"), env, output); err != nil {
 		return deployedState{}, err
 	}
+	var active struct {
+		Services map[string]json.RawMessage `json:"services"`
+	}
+	if err := json.Unmarshal(output.data.Bytes(), &active); err != nil {
+		return deployedState{}, err
+	}
+	if len(active.Services) == 0 {
+		return deployedState{}, errors.New("release has no services")
+	}
+	output = &limitedBuffer{Limit: 2 * 1024 * 1024}
+	if err := e.Run(ctx, dir, append(append([]string{}, args...), "--profile", "*", "config", "--format", "json"), env, output); err != nil {
+		return deployedState{}, err
+	}
 	var config map[string]any
 	if err := unmarshalCompose(output.data.Bytes(), &config); err != nil {
 		return deployedState{}, err
@@ -207,6 +220,14 @@ func (e *Engine) captureRelease(ctx context.Context, r Request, dir string, args
 		service, ok := raw.(map[string]any)
 		if !ok || !serviceIdentifier.MatchString(name) {
 			return deployedState{}, errors.New("invalid release service")
+		}
+		// Retain offline helpers only when their existing raw image ID is already immutable.
+		if _, enabled := active.Services[name]; !enabled {
+			reference, _ := service["image"].(string)
+			if !imageDigest.MatchString(reference) || service["build"] != nil {
+				delete(services, name)
+			}
+			continue
 		}
 		// A preview's disabled background services have no container to snapshot.
 		if scale, ok := service["scale"].(float64); ok && scale == 0 && r.EnvironmentPreview != nil {
@@ -238,6 +259,13 @@ func (e *Engine) captureRelease(ctx context.Context, r Request, dir string, args
 			return deployedState{}, err
 		}
 		reference, _ := service["image"].(string)
+		// Preserve raw image-ID configurations; retained-image consumers require this format.
+		if imageDigest.MatchString(reference) && service["build"] == nil {
+			if reference != image {
+				return deployedState{}, errors.New("pinned release image differs from the serving container")
+			}
+			continue
+		}
 		preserveImageReference(service, reference)
 		service["image"] = image
 		service["pull_policy"] = "never"

@@ -1207,6 +1207,7 @@ func (e *Engine) perform(ctx context.Context, r Request) (result error) {
 	var publicBuiltins map[string]string
 	if len(r.BuiltinDefaults) > 0 {
 		r.Environment, publicBuiltins = mergeBuiltinDefaults(r.Environment, r.BuiltinDefaults)
+		r.resolvedPublicBuiltins = publicBuiltins
 	}
 	for _, certificate := range r.Certificates {
 		log.secrets = append(log.secrets, certificate.PrivateKeyPEM)

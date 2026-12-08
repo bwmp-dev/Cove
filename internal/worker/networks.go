@@ -72,7 +72,7 @@ func addSharedNetworks(config map[string]any, attachments []NetworkAttachment) e
 
 func (e *Engine) prepareNetworks(ctx context.Context, r Request, dir string, args, env []string, out io.Writer) (string, error) {
 	resolved := &limitedBuffer{Limit: 2 * 1024 * 1024}
-	if err := e.Run(ctx, dir, append(append([]string{}, args...), "config", "--format", "json"), env, resolved); err != nil {
+	if err := e.Run(ctx, dir, append(append([]string{}, args...), "--profile", "*", "config", "--format", "json"), env, resolved); err != nil {
 		return "", errors.New("could not resolve Compose for shared networks")
 	}
 	var config map[string]any

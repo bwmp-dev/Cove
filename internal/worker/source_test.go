@@ -85,7 +85,7 @@ func TestGitDeploymentPreservesReleaseDirectory(t *testing.T) {
 	if result.State != "succeeded" || result.Revision != commit {
 		t.Fatalf("unexpected deployment: %+v", result)
 	}
-	if len(commands) != 13 {
+	if len(commands) != 14 {
 		t.Fatalf("expected checkout, capacity, deployment and immutable snapshot commands; got %d", len(commands))
 	}
 	current, err := os.ReadFile(filepath.Join(e.Root, "workloads", "app", "current.json"))
