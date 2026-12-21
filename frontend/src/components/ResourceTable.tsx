@@ -21,7 +21,7 @@ interface ResourceTableProps {
   assignAction?: boolean;
 }
 
-function Placement({ resource, projects }: { resource: WorkloadSummary; projects: Project[] }) {
+export function Placement({ resource, projects }: { resource: WorkloadSummary; projects: Project[] }) {
   const placement = findPlacement(projects, resource.environment_id, resource.project_id);
   if (!placement) return <span className="text-fg-subtle">Project unavailable</span>;
   if (!placement.environment) return <Link to="/projects/$projectId" params={{ projectId: placement.project.id }} className="rounded hover:text-fg">{placement.project.name} / Project resources</Link>;
@@ -37,12 +37,13 @@ function Placement({ resource, projects }: { resource: WorkloadSummary; projects
 }
 
 export function ResourceTable({ resources, caption, projects, assignAction = false }: ResourceTableProps) {
-  const operations = useQuery(operationsQuery);
+  const needsHistory = resources.some(resource => resource.last_operation === undefined);
+  const operations = useQuery({ ...operationsQuery, enabled: needsHistory });
   const latest = useMemo(() => latestByWorkload(operations.data ?? []), [operations.data]);
 
   return (
     <>
-      {operations.isError && (
+      {needsHistory && operations.isError && (
         <div className="border-b border-line p-3">
           <QueryError what="recent operations" error={operations.error} onRetry={() => void operations.refetch()} retrying={operations.isFetching} />
         </div>
@@ -72,7 +73,7 @@ export function ResourceTable({ resources, caption, projects, assignAction = fal
         </thead>
         <tbody>
           {resources.map((resource) => {
-            const operation = latest.get(resource.id);
+            const operation = resource.last_operation === undefined ? latest.get(resource.id) : resource.last_operation;
             return (
               <tr key={resource.id} className={tableRowClass}>
                 <td className="py-2.5 pr-4 pl-4">
@@ -117,10 +118,10 @@ export function ResourceTable({ resources, caption, projects, assignAction = fal
                       </Link>
                       {!assignAction && <RelativeTime value={operation.created_at} className="block text-xs text-fg-muted md:hidden" />}
                     </>
-                  ) : operations.isPending ? (
+                  ) : resource.last_operation === undefined && operations.isPending ? (
                     <span className="text-xs text-fg-subtle">Loading</span>
                   ) : (
-                    <span className="text-[13px] text-fg-subtle">None recent</span>
+                    <span className="text-[13px] text-fg-subtle">{resource.last_operation === null ? "None" : "None recent"}</span>
                   )}
                 </td>
                 <td className={`py-2.5 pr-4 text-right text-[13px] whitespace-nowrap text-fg-muted tabular-nums ${assignAction ? "" : "hidden md:table-cell"}`}>

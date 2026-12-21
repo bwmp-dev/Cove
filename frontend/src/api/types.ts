@@ -146,6 +146,10 @@ export interface AuthConfig {
 }
 
 export interface WorkloadSummary {
+  deployed?: boolean;
+  manually_stopped?: boolean;
+  preview?: boolean;
+  last_operation?: Pick<Operation, "id" | "action" | "state" | "created_at"> | null;
   permissions: Permission[];
   project_id: string;
   environment_id?: string;

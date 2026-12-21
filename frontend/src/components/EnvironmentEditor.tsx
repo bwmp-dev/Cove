@@ -1,3 +1,4 @@
+import { Dialog } from "../components/ConfirmDialog";
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import { useState, type ClipboardEvent } from "react";
 import { createRow, parseDotenv, type EnvRow } from "../lib/workload-form";
@@ -11,6 +12,14 @@ interface EnvironmentEditorProps {
 }
 
 export function EnvironmentEditor({ rows, errors = {}, onChange }: EnvironmentEditorProps) {
+  const [bulk, setBulk] = useState<string | null>(null);
+  const entries = bulk ? parseDotenv(bulk) : null;
+  const keys = new Set(rows.map(row => row.key.trim()));
+  const duplicate = entries?.find(({ key }) => {
+    if (keys.has(key)) return true;
+    keys.add(key);
+    return false;
+  });
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
 
   function update(id: string, patch: Partial<EnvRow>) {
@@ -121,6 +130,23 @@ export function EnvironmentEditor({ rows, errors = {}, onChange }: EnvironmentEd
           <Plus aria-hidden className="size-3.5" />
           Add variable
         </Button>
+        <Button onClick={() => setBulk("")}>Bulk add</Button>
+        <Dialog drawer open={bulk !== null} title="Add variables in bulk" onClose={() => setBulk(null)} footer={<>
+          <Button onClick={() => setBulk(null)}>Cancel</Button>
+          <Button variant="primary" disabled={!entries?.length || !!duplicate} onClick={() => {
+            if (!entries?.length || duplicate) return;
+            onChange([...rows.filter(row => row.key || row.value), ...entries.map(entry => createRow(entry.key, entry.value))]);
+            setBulk(null);
+          }}>Add to draft</Button>
+        </>}>
+          <label className="block space-y-2">
+            <span>Paste one NAME=value per line. Values are visible here until added.</span>
+            <textarea rows={8} className={inputClass} autoComplete="off" spellCheck={false} value={bulk ?? ""} onChange={event => setBulk(event.target.value)} />
+          </label>
+          <p role="status" className="mt-2 break-all">
+            {duplicate ? `Duplicate name: ${duplicate.key}` : entries ? entries.map(entry => entry.key).join(", ") : bulk ? "Check the format of each line." : "Save the draft to apply these changes."}
+          </p>
+        </Dialog>
         <span className="text-xs text-fg-subtle">Paste a .env file into a name field to add several at once.</span>
       </div>
     </div>

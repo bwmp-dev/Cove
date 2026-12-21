@@ -194,6 +194,7 @@ export function ContainerLogs({ workloadId }: { workloadId: string }) {
   return (
     <LogPanel
       options={workloadLogsQuery(workloadId)}
+      containerLogs
       label="Container logs"
       description="Refreshed every few seconds while this tab is open."
       emptyText="The containers have not written any output."

@@ -326,6 +326,20 @@ def main():
                 identity_spec.loader.exec_module(identity)
                 identity_options = identity.start(name, fixture, env, containers, identity_images, openssl)
             options = [item for key in ("DATABASE_URL", "COVE_PUBLIC_URL", "COVE_ADMIN_PASSWORD", "COVE_ADMIN_TOKEN", "COVE_ENCRYPTION_KEY") for item in ("-e", key)]
+            if "e2e/cloud-providers.spec.ts" in browser_args:
+                # A real provider must never receive the test's synthetic credentials.
+                sink = "g14-sink-" + name.removeprefix("cove-browser-")
+                run("docker", "run", "-d", "--name", sink, "--network", name, "--read-only",
+                    "node:24-alpine", "node", "-e",
+                    "require('node:net').createServer(s => { console.log('CONNECT'); s.destroy() }).listen(443)",
+                    stdout=subprocess.DEVNULL)
+                containers.append(sink)
+                address = run("docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                              sink, capture_output=True, text=True).stdout.strip()
+                for host in ("api.hetzner.cloud", "api.digitalocean.com", "api.vultr.com"):
+                    options += ["--add-host", host + ":" + address]
+                options += ["-e", "NO_PROXY=*", "-e", "no_proxy=*"]
+                env["COVE_G14_SINKHOLE"] = sink
             if certificate_config:
                 env.update(SSL_CERT_FILE="/fixture-trust.pem")
                 options += ["--mount", f"type=bind,source={fixture / 'cert.pem'},target=/fixture-trust.pem,readonly", "-e", "SSL_CERT_FILE"]

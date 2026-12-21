@@ -52,6 +52,28 @@ func TestWorkloadConfigurationIntegration(t *testing.T) {
 	var created map[string]string
 	json.Unmarshal(response.Body.Bytes(), &created)
 	id = created["id"]
+	checkSummary := func(wantID string, deployed bool) {
+		t.Helper()
+		result := call("GET", "/api/workloads", nil)
+		var summaries []struct {
+			ID       string
+			Deployed bool
+			Latest   *struct{ ID string } `json:"last_operation"`
+		}
+		if err := json.Unmarshal(result.Body.Bytes(), &summaries); err != nil {
+			t.Fatal(result.Body.String())
+		}
+		for _, summary := range summaries {
+			if summary.ID == id {
+				if summary.Deployed != deployed || (summary.Latest == nil) != (wantID == "") || summary.Latest != nil && summary.Latest.ID != wantID {
+					t.Fatalf("unexpected deployment summary: %s", result.Body.String())
+				}
+				return
+			}
+		}
+		t.Fatal("resource missing from inventory")
+	}
+	checkSummary("", false)
 	defer db.Exec(ctx, "DELETE FROM api_tokens WHERE workload_id=$1", id)
 	response = call("POST", "/api/tokens", map[string]any{"name": "test reader", "workload_id": id, "permission": "read", "days": 1})
 	if response.Code != 201 {
@@ -148,6 +170,7 @@ func TestWorkloadConfigurationIntegration(t *testing.T) {
 	if err = db.QueryRow(ctx, "SELECT id FROM operations WHERE workload_id=$1", id).Scan(&operationID); err != nil {
 		t.Fatal(err)
 	}
+	checkSummary(operationID, false)
 	response = call("POST", "/api/operations/"+operationID+"/cancel", nil)
 	if response.Code != 202 {
 		t.Fatal(response.Body.String())
@@ -160,4 +183,16 @@ func TestWorkloadConfigurationIntegration(t *testing.T) {
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"cancel_requested":true`) {
 		t.Fatal("cancellation status missing")
 	}
+	if _, err = db.Exec(ctx, `UPDATE operations SET state='succeeded' WHERE id=$1`, operationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO operations(id, workload_id, action, state, payload, created_at)
+		SELECT 'retry-' || i, $1, 'deploy', 'failed', '', now() + i * interval '1 second' FROM generate_series(1,101) i`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO operations(id, workload_id, action, state, payload, created_at)
+		VALUES ($1, $2, 'image_check', 'succeeded', '', now() + interval '2 minutes')`, "check-"+id, id); err != nil {
+		t.Fatal(err)
+	}
+	checkSummary("retry-101", true)
 }

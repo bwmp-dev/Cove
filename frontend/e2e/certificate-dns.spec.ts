@@ -425,6 +425,7 @@ test("ACME DNS-01: request with explicit consent in the dashboard, validate thro
   expect(await zoneChallenges.text()).not.toMatch(forbidden);
 
   await page.goto("/integrations");
+  await page.getByRole("group", { name: "Integration view" }).getByRole("button", { name: "Cloudflare", exact: true }).click();
   await page.getByRole("button", { name: "DNS challenges for example.test" }).click();
   await expect(page.getByText("DNS challenge records in example.test")).toBeVisible();
   await expect(page.getByText("No outstanding DNS challenge records.")).toBeVisible({ timeout: 30_000 });

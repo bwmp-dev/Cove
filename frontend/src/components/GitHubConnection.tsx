@@ -6,7 +6,7 @@ import { isGitHubAuthorizeURL } from "../api/auth";
 import { errorMessage, request } from "../api/client";
 import { useOnline } from "../lib/hooks";
 import { inputClass } from "../lib/styles";
-import type { AppInfo } from "./GitHubApp";
+import type { AppInfo } from "../api/integrations";
 import { Button, Field, Notice } from "./ui";
 
 const results: Record<string, string> = {

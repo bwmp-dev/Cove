@@ -1,10 +1,12 @@
+import { ResourceDefaultsSection } from "../components/ResourceDefaults";
+import { TeamTimezone } from "../components/TimezoneSettings";
+import { ViewSwitcher } from "../components/ViewSwitcher";
 import { Users } from "lucide-react";
 import { Checkbox } from "../components/Checkbox";
 import { Select } from "../components/Select";
 import { SharedVariables } from "../components/SharedVariables";
 import { TeamQuota } from "../components/TeamQuota";
 import { DeploymentPolicy } from "../components/DeploymentPolicy";
-import { ResourceDefaultsSection } from "../components/ResourceDefaults";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState, type FormEvent } from "react";
@@ -28,13 +30,12 @@ import {
 import type { TeamMembership, TeamRole } from "../api/types";
 import { GrantList, GrantsEditor, SharedNodeWarning } from "../components/Access";
 import { fromGrantRows, toGrantRows, type GrantRow } from "../lib/grants";
-import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ConfirmDialog, Dialog } from "../components/ConfirmDialog";
 import { CopyButton } from "../components/CopyButton";
 import { ExpiryTime, RelativeTime } from "../components/RelativeTime";
 import { NodeStateLabel } from "../components/status";
-import { TeamTimezone } from "../components/TimezoneSettings";
 import { CustomRoles, TeamSecondFactor } from "../components/TeamSecurity";
-import { Button, EmptyState, Field, LoadingRows, Notice, PageHeader, QueryError, Section, SectionGrid, SettingRows } from "../components/ui";
+import { Button, EmptyState, Field, LoadingRows, Notice, PageHeader, QueryError, Section, SettingRows } from "../components/ui";
 import { isManaged, provenanceLabel } from "../lib/directory";
 import { currentTeam, memberManagement, teamRoleDescriptions, teamRoleLabels, type MemberManagement } from "../lib/permissions";
 import { useOnline, useReviewed } from "../lib/hooks";
@@ -103,6 +104,8 @@ export function Members({ team, projects, customRoles, management }: { team: Tea
   const [promoting, setPromoting] = useState<Member | null>(null);
   const canPromote = team.role === "owner" || session?.is_admin === true;
   const online = useOnline();
+  const [search, setSearch] = useState("");
+  const [source, setSource] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
 
@@ -114,8 +117,23 @@ export function Members({ team, projects, customRoles, management }: { team: Tea
       </div>
     );
   }
+  const filtered = members.data.filter(member =>
+    (!source || isManaged(member.managed_by) === (source === "managed")) &&
+    [member.name, member.email, member.role].some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))
+  );
   return (
     <>
+      <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
+        <div className="min-w-0 flex-1 basis-56">
+          <input type="search" aria-label="Search members" placeholder="Filter by name, email or role" className={inputClass} value={search} onChange={event => setSearch(event.target.value)} />
+        </div>
+        <Select aria-label="Membership source" className={inputClass} value={source} onChange={event => setSource(event.target.value)}>
+          <option value="">All sources</option>
+          <option value="managed">Directory-managed</option>
+          <option value="manual">Manual memberships</option>
+        </Select>
+      </div>
+      {!filtered.length && <p className="p-3 text-[13px] text-fg-muted">No matching members.</p>}
       {promote.isError && (
         <div className="p-3">
           <Notice tone="error" title="Could not make the member a local owner">
@@ -131,7 +149,7 @@ export function Members({ team, projects, customRoles, management }: { team: Tea
         </div>
       )}
       <ul className="divide-y divide-line">
-        {members.data.map((member) => {
+        {filtered.map((member) => {
           const self = member.user_id === session?.user_id;
           // The API refuses to remove the last owner, so explain that instead of offering a failing action.
           const lastOwner = member.role === "owner" && members.data.filter((item) => item.role === "owner").length === 1;
@@ -141,7 +159,7 @@ export function Members({ team, projects, customRoles, management }: { team: Tea
           const managed = isManaged(member.managed_by);
           return (
             <li key={member.user_id}>
-              <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 px-4 py-3">
+              <div className="grid items-start gap-x-6 gap-y-2 px-4 py-3 md:grid-cols-[1fr_1fr_14rem]">
                 <div className="min-w-0">
                   <p className="text-[13px] font-medium break-words text-fg">
                     {member.name || member.email}
@@ -213,7 +231,7 @@ export function Members({ team, projects, customRoles, management }: { team: Tea
   );
 }
 
-function InviteForm({ team, projects, customRoles, management }: { team: TeamMembership; projects: Project[]; customRoles?: CustomRole[]; management: MemberManagement }) {
+function InviteForm({ team, projects, customRoles, management, onDone }: { onDone: () => void; team: TeamMembership; projects: Project[]; customRoles?: CustomRole[]; management: MemberManagement }) {
   const id = useId();
   const online = useOnline();
   const create = useCreateInvitation(team.id);
@@ -236,9 +254,7 @@ function InviteForm({ team, projects, customRoles, management }: { team: TeamMem
           <CopyButton text={create.data.url} label="Copy link" />
           <Button
             onClick={() => {
-              create.reset();
-              setEmail("");
-              setGrants([]);
+              onDone();
             }}
           >
             Done
@@ -468,6 +484,8 @@ function CreateTeam() {
 }
 
 export function TeamPage() {
+  const [selectedView, setView] = useState("People");
+  const [inviting, setInviting] = useState(false);
   const session = useSession();
   const projects = useQuery(projectsQuery);
   const team = currentTeam(session);
@@ -489,22 +507,52 @@ export function TeamPage() {
   }
 
   const manager = management === "full";
+  const view = management === "full" || selectedView === "Nodes" ? selectedView : "People";
   const owner = team.role === "owner" || Boolean(session?.is_admin);
   const role = member ? teamRoleLabels[team.role] : "Instance administrator";
   return (
     <>
-      <PageHeader icon={<Users aria-hidden />} title={team.name} description={`Your role: ${role}. Projects, resources and API tokens belong to the selected team.`} />
-      {!manager && (
-        <Section title="Your access" flush>
-          <YourAccess team={team} projects={projects.data} customRoles={roles.data?.roles} />
-        </Section>
-      )}
-      {management !== "none" && projects.isError && (
-        <div className="px-4 pt-5 sm:px-6">
-          <QueryError what="projects" error={projects.error} onRetry={() => void projects.refetch()} retrying={projects.isFetching} />
-        </div>
-      )}
-      <SectionGrid>
+      <PageHeader
+        tabs={
+          <ViewSwitcher
+            label="Team settings"
+            value={view}
+            onChange={setView}
+            options={["People", ...(manager ? ["Roles"] : []), "Nodes", ...(manager ? ["Policies", "Variables and templates"] : [])].map((label) => ({
+              value: label,
+              label: manager && label === "Nodes" ? "Nodes and quotas" : label,
+            }))}
+          />
+        }
+        actions={
+          management !== "none" && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setView("People");
+                setInviting(true);
+              }}
+            >
+              Invite member
+            </Button>
+          )
+        }
+        icon={<Users aria-hidden />}
+        title={team.name}
+        description={`Your role: ${role}. Projects, resources and API tokens belong to the selected team.`}
+      />
+      <div hidden={view !== "People"}>
+        {!manager && (
+          <Section title="Your access" flush>
+            <YourAccess team={team} projects={projects.data} customRoles={roles.data?.roles} />
+          </Section>
+        )}
+        {management !== "none" && projects.isError && (
+          <div className="px-4 pt-5 sm:px-6">
+            <QueryError what="projects" error={projects.error} onRetry={() => void projects.refetch()} retrying={projects.isFetching} />
+          </div>
+        )}
+
         {management !== "none" && (
           <div className="space-y-5">
             <Section
@@ -518,35 +566,43 @@ export function TeamPage() {
             >
               <Members team={team} projects={projects.data ?? []} customRoles={roles.data?.roles} management={management} />
             </Section>
-            <Section title="Invite someone" description="Invitations work even when registration is closed.">
-              <InviteForm team={team} projects={projects.data ?? []} customRoles={roles.data?.roles} management={management} />
-            </Section>
+            <Dialog drawer open={inviting} title="Invite member" onClose={() => setInviting(false)}>
+              <p className="mb-4">Invitations work even when registration is closed.</p>
+              <InviteForm onDone={() => setInviting(false)} team={team} projects={projects.data ?? []} customRoles={roles.data?.roles} management={management} />
+            </Dialog>
             <Section title="Pending invitations" flush>
               <PendingInvitations team={team} projects={projects.data ?? []} customRoles={roles.data?.roles} />
             </Section>
-            {manager && <CustomRoles team={team} />}
-            {manager && <SharedVariables scope="team" />}
           </div>
         )}
-        {/* Two column stacks, so each column flows on its own instead of sharing grid rows. */}
-        <div className="space-y-5">
+        <Section title="Create another team">
+          <CreateTeam />
+        </Section>
+      </div>
+      {manager && (
+        <div hidden={view !== "Roles"}>
+          <CustomRoles team={team} />
+        </div>
+      )}
+      <div hidden={view !== "Nodes"}>
         <Section title="Nodes" description="Instance administrators decide which shared nodes each team can deploy to." flush>
           <div className="border-b border-line p-3">
             <SharedNodeWarning />
           </div>
           <TeamNodes team={team} />
         </Section>
-        {manager && <TeamSecondFactor team={team} canChange={owner} />}
-        {manager && <TeamQuota teamId={team.id} admin={Boolean(session?.is_admin)} />}
-        {manager && <TeamTimezone key={team.id} teamId={team.id} />}
-        {manager && <DeploymentPolicy scope="team" id={team.id} />}
-        {manager && <TemplateRepositories scope={{ kind: "team", teamId: team.id }} />}
         <ResourceDefaultsSection key={team.id} target={{ scope: "team" }} canEdit={manager} />
-        <Section title="Create another team">
-          <CreateTeam />
-        </Section>
-        </div>
-      </SectionGrid>
+        {manager && <TeamQuota teamId={team.id} admin={Boolean(session?.is_admin)} />}
+      </div>
+      <div hidden={view !== "Policies"}>
+        {manager && <TeamTimezone key={team.id} teamId={team.id} />}
+        {manager && <TeamSecondFactor team={team} canChange={owner} />}
+        {manager && <DeploymentPolicy scope="team" id={team.id} />}
+      </div>
+      <div hidden={view !== "Variables and templates"}>
+        {manager && <SharedVariables scope="team" />}
+        {manager && <TemplateRepositories scope={{ kind: "team", teamId: team.id }} />}
+      </div>
     </>
   );
 }

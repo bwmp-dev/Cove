@@ -218,3 +218,11 @@ export function versionOptions(engine: DatabaseEngine): DatabaseVersion[] {
 
 // Engines the worker can inspect for copy compatibility; key-value and analytical engines are not inspected.
 export const inspectableEngines = new Set(["postgresql", "mysql", "mariadb", "mongodb"]);
+
+export function selectedVersion(engine: DatabaseEngine | undefined, version: string) {
+  return engine && engine.versions.includes(version) ? version : (engine?.version ?? "");
+}
+
+export function databaseImage(engine: DatabaseEngine, version: string) {
+  return versionOptions(engine).find((option) => option.version === version)?.image ?? engine.image;
+}

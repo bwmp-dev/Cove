@@ -30,7 +30,7 @@ import { can } from "../lib/permissions";
 import { buttonClass, inputClass, listLinkClass } from "../lib/styles";
 import { ActionMenu } from "./ActionMenu";
 import { ConfirmDialog, Dialog } from "./ConfirmDialog";
-import { ResourceTable } from "./ResourceTable";
+import { EnvironmentResourceList } from "./EnvironmentResourceList";
 import { Select } from "./Select";
 import { StatusDot, StatusLabel } from "./status";
 import { Button, Field, LoadingRows, Notice, QueryError, Section } from "./ui";
@@ -64,13 +64,6 @@ interface Draft {
   target?: string;
 }
 
-// Sections without connections keep the resource list; the graph opens by default where it has
-// something to show and room to show it.
-function automaticView(connections: number): View {
-  const wide = typeof window !== "undefined" && window.matchMedia?.("(min-width: 768px)").matches;
-  return connections > 0 && wide ? "graph" : "list";
-}
-
 function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => void }) {
   const item = (value: View, label: string) => (
     <button
@@ -84,8 +77,8 @@ function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => 
   );
   return (
     <div role="group" aria-label="Resource view" className="inline-flex divide-x divide-line-strong rounded-md border border-line-strong">
-      {item("graph", "Graph")}
       {item("list", "List")}
+      {item("graph", "Graph")}
     </div>
   );
 }
@@ -116,9 +109,11 @@ function scopeGraph(graph: ConnectionGraph, projectId: string, environmentId: st
   return { nodes, connections, shared, endpointId, local };
 }
 
-export function EnvironmentResources({ projectId, environmentId, title, description, resources, empty, actions, canCreate, managedConnections = false }: {
+export function EnvironmentResources({ projectId, environmentId, scopeName, title, description, resources, empty, actions, canCreate, managedConnections = false }: {
   projectId: string;
   environmentId?: string;
+  // Names the scope in the resource inspector, such as "production" or "Project resource".
+  scopeName: string;
   title: string;
   description: string;
   resources: WorkloadSummary[];
@@ -128,7 +123,7 @@ export function EnvironmentResources({ projectId, environmentId, title, descript
   // Preview environments copy their connections from production; they cannot be edited here.
   managedConnections?: boolean;
 }) {
-  const [chosenView, setView] = useState<View | null>(null);
+  const [view, setView] = useState<View>("list");
   const graph = useQuery(connectionGraphQuery(projectId, environmentId));
   const workloads = useQuery(workloadsQuery);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -136,7 +131,6 @@ export function EnvironmentResources({ projectId, environmentId, title, descript
   const editable = (workloads.data ?? []).filter((workload) => can(workload.permissions, "edit"));
   const canConnect = !managedConnections && editable.length > 1;
   const scoped = useMemo(() => (graph.data ? scopeGraph(graph.data, projectId, environmentId) : null), [graph.data, projectId, environmentId]);
-  const view = chosenView ?? automaticView(scoped?.connections.length ?? 0);
 
   return (
     <Section
@@ -145,6 +139,7 @@ export function EnvironmentResources({ projectId, environmentId, title, descript
       flush
       actions={
         <>
+          {managedConnections && <span className="text-xs text-fg-muted">Read-only</span>}
           {(resources.length > 0 || (scoped?.connections.length ?? 0) > 0) && <ViewToggle view={view} onChange={setView} />}
           {canConnect && (
             <Button onClick={() => setDraft({})} disabled={!online} title={online ? undefined : "Unavailable while offline."}>
@@ -165,6 +160,8 @@ export function EnvironmentResources({ projectId, environmentId, title, descript
       <ResourcesBody
         view={view}
         title={title}
+        scopeName={scopeName}
+        onShowGraph={() => setView("graph")}
         resources={resources}
         empty={empty}
         graph={graph}
@@ -182,9 +179,11 @@ export function EnvironmentResources({ projectId, environmentId, title, descript
 
 type Scoped = ReturnType<typeof scopeGraph>;
 
-function ResourcesBody({ view, title, resources, empty, graph, scoped, onDraft, canConnect, editableIds }: {
+function ResourcesBody({ view, title, scopeName, onShowGraph, resources, empty, graph, scoped, onDraft, canConnect, editableIds }: {
   view: View;
   title: string;
+  scopeName: string;
+  onShowGraph: () => void;
   resources: WorkloadSummary[];
   empty: ReactNode;
   graph: UseQueryResult<ConnectionGraph>;
@@ -194,15 +193,19 @@ function ResourcesBody({ view, title, resources, empty, graph, scoped, onDraft, 
   editableIds: Set<string>;
 }) {
   if (resources.length === 0 && (!scoped || scoped.connections.length === 0)) return empty;
-  const failure = graph.isError && (
-    <div className={view === "list" ? "border-t border-line p-3" : "p-3"}>
-      <QueryError what={view === "list" ? "private connections" : "the resource graph"} error={graph.error} onRetry={() => void graph.refetch()} retrying={graph.isFetching} />
-    </div>
-  );
+  const failure = graph.isError && <ConnectionError graph={graph} list={view === "list"} />;
   if (view === "list") {
     return (
       <>
-        <ResourceTable resources={resources} caption={title} />
+        {resources.length > 0 && (
+          <EnvironmentResourceList
+            resources={resources}
+            caption={title}
+            scope={scopeName}
+            links={resourceLinks(scoped, graph.data)}
+            onShowGraph={onShowGraph}
+          />
+        )}
         {failure || (scoped && <ConnectionList graph={scoped} onEdit={(connection) => onDraft({ connection })} sharedNetworks={scoped.shared} names={new Map(graph.data?.resources.map((r) => [r.id, r.name]))} />)}
       </>
     );
@@ -916,5 +919,24 @@ function ConnectionForm({ draft, graph, candidates, onClose }: { draft: Draft; g
         </Button>
       </div>
     </form>
+  );
+}
+
+function ConnectionError({ graph, list }: { graph: UseQueryResult<ConnectionGraph>; list: boolean }) {
+  return (
+    <div className={list ? "border-t border-line p-3" : "p-3"}>
+      <QueryError
+        what={list ? "private connections" : "the resource graph"}
+        error={graph.error}
+        onRetry={() => void graph.refetch()}
+        retrying={graph.isFetching}
+      />
+    </div>
+  );
+}
+
+function resourceLinks(scoped: Scoped | null, data: ConnectionGraph | undefined) {
+  return (
+    scoped && { connections: scoped.connections, networks: data?.shared_networks.map((network) => ({ name: network.name, members: network.resources })) ?? [] }
   );
 }

@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { ApiError, request } from "./client";
-import type { AuthConfig, AutoscaleState, GitDeployKey, GitHubSourceConnection, IdlePolicy, Node, Operation, OperationLogs, RestartPolicy, TeamMembership, TeamPermission, Workload, WorkloadImages, WorkloadObservations, WorkloadRuntime, WorkloadSummary } from "./types";
+import type { AuthConfig, AutoscaleState, GitDeployKey, GitHubSourceConnection, IdlePolicy, JobSchedule, Node, Operation, OperationLogs, RestartPolicy, TeamMembership, TeamPermission, Workload, WorkloadImages, WorkloadObservations, WorkloadRuntime, WorkloadSummary } from "./types";
 import { isActive } from "../lib/operations";
 import { rememberTeam } from "../lib/team";
 
@@ -72,6 +72,11 @@ export const nodesQuery = queryOptions({
 export const workloadsQuery = queryOptions({
   queryKey: keys.workloads,
   queryFn: ({ signal }) => request<WorkloadSummary[]>("GET", "/api/workloads", undefined, signal),
+});
+
+export const inventoryQuery = queryOptions({
+  ...workloadsQuery,
+  refetchInterval: query => query.state.data?.some(r => r.last_operation && isActive(r.last_operation.state)) ? 2_500 : 30_000,
 });
 
 export const workloadQuery = (id: string) =>
@@ -200,3 +205,12 @@ export const workloadImagesQuery = (id: string, refresh: string | null) =>
     queryKey: [...keys.workloadImages(id), refresh] as const,
     queryFn: ({ signal }) => request<WorkloadImages>("GET", `/api/workloads/${encodeURIComponent(id)}/images`, undefined, signal),
   });
+
+
+export function jobScheduleQuery(id: string) {
+  return queryOptions({
+    queryKey: ["job-schedule", id],
+    queryFn: ({signal}) => request<JobSchedule>("GET", `/api/workloads/${encodeURIComponent(id)}/schedule`, undefined, signal),
+    refetchInterval: 30_000,
+  });
+}

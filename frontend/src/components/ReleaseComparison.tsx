@@ -1,3 +1,4 @@
+import { ConfigurationLinks } from "./ConfigurationLinks";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, GitCompare } from "lucide-react";
 import { useState } from "react";
@@ -75,13 +76,18 @@ function diffError(error: unknown) {
   return errorMessage(error);
 }
 
-function DiffResult({ diff }: { diff: ReleaseDiff }) {
+function DiffResult({ diff, workloadId }: { diff: ReleaseDiff; workloadId: string }) {
   const changed = diff.configuration.filter((item) => item.changed);
   const unchanged = diff.configuration.filter((item) => !item.changed);
   const images = diff.release.images ?? [];
   const commits = diff.release.commits ?? [];
   return (
     <div className="divide-y divide-line border-t border-line">
+      <div className="space-y-2 p-4">
+        <h3 className="break-all text-[13px] font-semibold">Release {shortId(diff.from)} to {shortId(diff.to)}</h3>
+        <p className="text-xs text-fg-muted">{images.filter(image => image.changed).length} changed images reported, {changed.length} changed settings</p>
+        <ConfigurationLinks resourceId={workloadId} fields={changed.map(change => change.field)} />
+      </div>
       <Subsection title="Git revision" description="The pinned commit each release deployed.">
         <p className="flex flex-wrap items-center gap-2 text-[13px]">
           <Revision value={diff.release.from_revision} />
@@ -190,7 +196,12 @@ function CompareForm({ workloadId, list, busy }: { workloadId: string; list: Ret
   });
   const unreported = list.some((release) => !release.state);
   const options = (other: string) => list.map((release) => <option key={release.id} value={release.id} disabled={release.id === other}>{releaseLabel(release)}</option>);
-  const ready = Boolean(from && to && from !== to);
+  const ready = from !== to && list.some(item => item.id === from) && list.some(item => item.id === to);
+  function selectPair(older: string, newer: string) {
+    setFrom(older);
+    setTo(newer);
+    setCompared(null);
+  }
 
   return (
     <>
@@ -203,13 +214,13 @@ function CompareForm({ workloadId, list, busy }: { workloadId: string; list: Ret
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="release-diff-from" label="From release">
-            <Select id="release-diff-from" value={from} onChange={(event) => setFrom(event.target.value)}>
+            <Select id="release-diff-from" value={from} onChange={(event) => selectPair(event.target.value, to)}>
               <option value="">Select a release</option>
               {options(to)}
             </Select>
           </Field>
           <Field id="release-diff-to" label="To release">
-            <Select id="release-diff-to" value={to} onChange={(event) => setTo(event.target.value)}>
+            <Select id="release-diff-to" value={to} onChange={(event) => selectPair(from, event.target.value)}>
               <option value="">Select a release</option>
               {options(from)}
             </Select>
@@ -218,19 +229,15 @@ function CompareForm({ workloadId, list, busy }: { workloadId: string; list: Ret
         {unreported && <p className="text-xs text-fg-muted">The worker did not report whether some releases succeeded, so they are listed without a check. Upgrade the worker to list only successful releases.</p>}
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
           {busy && <p id="release-diff-busy" className="mr-auto text-xs text-fg-muted">An operation is running on this resource. Compare when it finishes.</p>}
+          <Button size="sm" variant="ghost" onClick={() => selectPair(list[1]?.id ?? "", list[0]?.id ?? "")}>Select latest pair</Button>
+          <Button size="sm" disabled={!ready} onClick={() => selectPair(to, from)}>Swap releases</Button>
           <Button type="submit" disabled={!ready || busy} aria-describedby={busy ? "release-diff-busy" : undefined} pending={diff.isFetching}>
             {!diff.isFetching && <GitCompare aria-hidden className="size-3.5" />}
             Compare
           </Button>
         </div>
       </form>
-      {compared && diff.isPending && <div className="border-t border-line"><LoadingRows label="Comparing releases" rows={3} /></div>}
-      {compared && diff.isError && (
-        <div className="border-t border-line p-4">
-          <Notice tone="error" title="Could not compare releases" action={<Button variant="ghost" size="sm" disabled={busy} onClick={() => void diff.refetch()}>Retry</Button>}>{diffError(diff.error)}</Notice>
-        </div>
-      )}
-      {diff.data && <DiffResult diff={diff.data} />}
+      {compared && <ComparisonResult workloadId={workloadId} busy={busy} ready={ready} diff={diff} />}
     </>
   );
 }
@@ -240,11 +247,25 @@ export function ReleaseComparison({ workloadId }: { workloadId: string }) {
   const operations = useQuery(workloadOperationsQuery(workloadId));
   const busy = operations.data ? Boolean(activeOperation(operations.data, workloadId)) : false;
   const retained = releases.data?.releases ?? [];
-  // Newest first, so the default reads "older → newer".
+  // The latest pair is selected in chronological order.
   const list = retained.filter(comparable).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 
   return (
     <Section title="Compare releases" description="Compare any two successful releases still retained on the worker: pinned Git revisions, commits, service images and which settings changed." flush>
+      {releases.isSuccess && retained.length > 0 && <details className="border-b border-line p-4 text-[13px]">
+        <summary className="cursor-pointer font-medium">Retained releases ({retained.length})</summary>
+        <ul aria-label="Retained releases" className="mt-2 divide-y divide-line">
+          {retained.toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).map(item => (
+            <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <div className="min-w-0">
+                <p className="break-all">{releaseLabel(item)}</p>
+                <code className="break-all text-xs text-fg-muted">{item.id}</code>
+              </div>
+              <StatusLabel label={item.state || "Outcome not reported"} tone={item.state === "succeeded" ? "ok" : item.state === "failed" ? "bad" : "neutral"} />
+            </li>
+          ))}
+        </ul>
+      </details>}
       {releases.isPending ? (
         <LoadingRows label="Loading retained releases" rows={2} />
       ) : releases.isError ? (
@@ -255,5 +276,44 @@ export function ReleaseComparison({ workloadId }: { workloadId: string }) {
         <CompareForm workloadId={workloadId} list={list} busy={busy} />
       )}
     </Section>
+  );
+}
+
+function ComparisonResult({
+  workloadId,
+  busy,
+  ready,
+  diff,
+}: {
+  workloadId: string;
+  busy: boolean;
+  ready: boolean;
+  diff: import("@tanstack/react-query").UseQueryResult<ReleaseDiff>;
+}) {
+  return (
+    <>
+      {diff.isPending && (
+        <div className="border-t border-line">
+          <LoadingRows label="Comparing releases" rows={3} />
+        </div>
+      )}
+      {diff.isError && (
+        <div className="border-t border-line p-4">
+          <Notice
+            tone="error"
+            title="Could not compare releases"
+            action={
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void diff.refetch()}>
+                Retry
+              </Button>
+            }
+          >
+            {diffError(diff.error)}
+          </Notice>
+        </div>
+      )}
+      {!ready && <Notice tone="warn">A selected release is no longer available. Select another pair.</Notice>}
+      {ready && diff.data && <DiffResult workloadId={workloadId} diff={diff.data} />}
+    </>
   );
 }

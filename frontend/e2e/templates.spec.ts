@@ -48,7 +48,7 @@ test("server catalogue prepares an undeployed resource and a team template round
   await page.goto("/resources/new");
   const served = await catalogue(page);
   expect(served.templates.length).toBeGreaterThan(5);
-  await expect(page.getByRole("heading", { name: "Resource templates" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose a template" })).toBeVisible();
   await expect(page.getByText(`${served.templates.length} templates`, { exact: true })).toBeVisible();
   await capture(page, testInfo, "templates-catalogue");
 
@@ -56,7 +56,7 @@ test("server catalogue prepares an undeployed resource and a team template round
   await expect(page.getByText("No matching templates")).toBeVisible();
   await page.getByRole("button", { name: "Reset filters" }).first().click();
   const databases = served.templates.filter((entry) => entry.template.category === "Databases").length;
-  await chooseOption(page.getByRole("combobox", { name: "Category" }), "Databases");
+  await page.getByRole("group", { name: "Template category" }).getByRole("button", { name: /^Databases / }).click();
   await expect(page.getByText(`${databases} of ${served.templates.length} templates`)).toBeVisible();
 
   // Host access needs an explicit acknowledgement, given here with the keyboard.
@@ -65,47 +65,54 @@ test("server catalogue prepares an undeployed resource and a team template round
     await page.getByRole("button", { name: "Reset filters" }).first().click();
     await page.getByPlaceholder("Search templates").fill(socket.template.name);
     await page.getByRole("button", { name: new RegExp(socket.template.name) }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByText("This template gets access to the worker host")).toBeVisible();
     await expect(page.getByText(/No public route/)).toBeVisible();
-    await page.getByRole("button", { name: /Review configuration/ }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByText(/Confirm that you reviewed the host access/)).toBeVisible();
     await capture(page, testInfo, "templates-host-access");
     const acknowledgement = page.getByRole("checkbox", { name: /I reviewed this host access/ });
     await acknowledgement.focus();
     await page.keyboard.press("Space");
     await expect(acknowledgement).toBeChecked();
-    await page.getByRole("button", { name: "Back to templates" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+  } else {
+    await page.getByRole("button", { name: "Reset filters" }).first().click();
   }
-
-  await page.getByRole("button", { name: "Reset filters" }).first().click();
   await page.getByPlaceholder("Search templates").fill("PostgreSQL");
   await page.getByRole("button", { name: /^PostgreSQL/ }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByText("Started healthy in Cove's local check").or(page.getByText("Not started in a runtime check"))).toBeVisible();
   await expect(page.getByText(/does not guarantee the template runs on your worker|Run preflight/).first()).toBeVisible();
   const secret = page.getByLabel(/Postgres Password/);
   await expect(secret).toHaveAttribute("type", "password");
   await expect(secret).toHaveValue("");
-  await page.getByText("Review Compose file").click();
+  await page.getByRole("button", { name: "Show Compose" }).click();
   await expect(page.locator("pre").filter({ hasText: "image: postgres:" })).toBeVisible();
   await capture(page, testInfo, "templates-detail");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   const draftRequest = page.waitForRequest((request) => request.url().endsWith("/api/templates/draft"));
-  await page.getByRole("button", { name: /Review configuration/ }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   const draftBody = (await draftRequest).postDataJSON() as { values: Record<string, string> };
   expect(draftBody.values).not.toHaveProperty("POSTGRES_PASSWORD");
 
   const name = `template-postgres-${Date.now()}`;
   await page.getByLabel("Name", { exact: true }).fill(name);
   await chooseOption(page.getByLabel("Project and environment", { exact: true }), `${project} / Project resources`);
-  await chooseOption(page.getByLabel("Node", { exact: true }), "ready-browser-worker");
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   const sections = page.getByRole("navigation", { name: "Resource sections" });
+  await sections.getByText("Configure", { exact: true }).click();
   await sections.getByRole("link", { name: "Environment variables", exact: true }).click();
   await expect(page.getByText("POSTGRES_PASSWORD", { exact: true })).toBeVisible();
   await sections.getByRole("link", { name: "Operations", exact: true }).click();
   await expect(page.getByText("No operations in the recent history.")).toBeVisible();
 
   // Save the resource as a team template: preview, confirm, then delete it from the catalogue.
+  await sections.getByText("Manage", { exact: true }).click();
   await sections.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Save as team template" }).click();
   const templateId = `browser-${Date.now()}`;
@@ -139,12 +146,13 @@ test("server catalogue prepares an undeployed resource and a team template round
   await page.goto("/resources/new");
   await chooseOption(page.getByRole("combobox", { name: "Origin" }), "Team template");
   await page.getByRole("button", { name: new RegExp(name) }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByText(/validated against the Compose schema only/)).toBeVisible();
   await capture(page, testInfo, "templates-team-detail");
   await page.getByRole("button", { name: "Delete template" }).click();
   const remove = page.getByRole("dialog", { name: /^Delete .+\?$/ });
   await remove.getByRole("button", { name: "Delete template" }).click();
-  await expect(page.getByRole("heading", { name: "Resource templates" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose a template" })).toBeVisible();
   expect((await catalogue(page)).templates.some((entry) => entry.origin === "team" && entry.template.id === templateId)).toBe(false);
 });
 
@@ -154,6 +162,7 @@ test("template sources validate, report failed refreshes and remove after confir
   await signIn(page);
   for (const path of ["/team", "/admin"]) {
     await page.goto(path);
+    if (path === "/team") await page.getByRole("button", { name: "Variables and templates" }).click();
     const section = page.getByRole("region", { name: "Template sources" });
     await expect(section).toBeVisible();
     await expect(section.getByText("No template sources")).toBeVisible();

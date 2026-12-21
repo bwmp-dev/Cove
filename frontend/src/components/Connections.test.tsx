@@ -1,17 +1,22 @@
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { request } from "../api/client";
+import { ApiError, request } from "../api/client";
 import type { Connection } from "../api/connections";
 import type { Session } from "../api/queries";
 import type { Node } from "../api/types";
 import { Connections } from "./Connections";
 
-vi.mock("../api/client", () => ({ request: vi.fn(), errorMessage: (error: Error) => error.message }));
+vi.mock("../api/client", async original => ({...await original<typeof import("../api/client")>(), request: vi.fn()}));
 // A test may replace the default instance administrator session.
 const sessionOverride = vi.hoisted(() => ({ current: null as Session | null }));
 vi.mock("../lib/session", () => ({ useSession: () => sessionOverride.current ?? ({ is_admin: true, team_id: "one", teams: [{ id: "one", name: "Team", role: "owner", grants: [] }], permissions: ["view", "read_secrets", "operate", "edit_configuration", "manage_backups", "manage_members"] }) }));
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {this.open = true;};
+  HTMLDialogElement.prototype.close = function () {this.open = false;};
+});
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); disconnect = vi.fn(); }));
 afterEach(() => {
   sessionOverride.current = null;
@@ -85,7 +90,7 @@ const registryConnections: Connection[] = [
 ];
 
 it("keeps Test but hides Edit and Delete on the connection generated for a managed registry", async () => {
-  vi.mocked(request).mockImplementation((method: string, path: string) => (method === "GET" && path === "/api/registries" ? Promise.resolve(registryConnections) : Promise.reject(new Error(`unexpected request ${method} ${path}`))));
+  vi.mocked(request).mockImplementation((method: string, path: string) => (path === "/api/workloads" ? Promise.resolve([]) : method === "GET" && path === "/api/registries" ? Promise.resolve(registryConnections) : Promise.reject(new Error(`unexpected request ${method} ${path}`))));
   sessionOverride.current = session;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -93,15 +98,105 @@ it("keeps Test but hides Edit and Delete on the connection generated for a manag
       <Connections kind="registries" />
     </QueryClientProvider>,
   );
-  const managed = (await screen.findByRole("heading", { name: "Team registry (m1abcdef)" })).closest("li");
-  const ordinary = screen.getByRole("heading", { name: "GitHub packages" }).closest("li");
-  if (!managed || !ordinary) throw new Error("connection rows missing");
-  expect(within(managed).getByText(/Managed by Cove/)).toBeInTheDocument();
-  expect(within(managed).getByRole("link", { name: "View managed registry" })).toHaveAttribute("href", "#managed-registry-m1");
-  expect(within(managed).getByRole("button", { name: "Test" })).toBeInTheDocument();
-  expect(within(managed).queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-  expect(within(managed).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
-  expect(within(ordinary).getByRole("button", { name: "Edit" })).toBeInTheDocument();
-  expect(within(ordinary).getByRole("button", { name: "Delete" })).toBeInTheDocument();
-  expect(within(ordinary).queryByText(/Managed by Cove/)).not.toBeInTheDocument();
+  await screen.findByRole("heading", {name:"Team registry (m1abcdef)"});
+  const workspace = within(screen.getByRole("region", {name:"Registry settings"}));
+  expect(workspace.getByText(/Managed by Cove/)).toBeInTheDocument();
+  expect(workspace.getByRole("link", { name: "View managed registry" })).toHaveAttribute("href", "#managed-registry-m1");
+  expect(workspace.getByRole("button", { name: "Test connection" })).toBeInTheDocument();
+  expect(workspace.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  expect(workspace.queryByRole("button", { name: "Delete registry" })).not.toBeInTheDocument();
+  fireEvent.click(workspace.getByRole("button", {name:"Switch"}));
+  fireEvent.click(screen.getByRole("button", {name:/GitHub packages/}));
+  expect(workspace.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  expect(await workspace.findByRole("button", { name: "Delete registry" })).toBeInTheDocument();
+  expect(workspace.queryByText(/Managed by Cove/)).not.toBeInTheDocument();
+});
+
+function setup(kind: "registries" | "storage-locations", wide = false) {
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("matchMedia", () => ({matches:wide, addEventListener:vi.fn(), removeEventListener:vi.fn()}));
+  let attempts = 0;
+  vi.mocked(request).mockImplementation((method, path) => {
+    if (path === "/api/registries") return Promise.resolve([
+      {id:"first", name:"Primary", registry:{server:"first.test",username:"reader"}},
+      {id:"second", name:"Secondary", registry:{server:"second.test",username:"builder"}},
+    ]);
+    if (path === "/api/storage-locations") return Promise.resolve([
+      {id:"nas", name:"NAS", storage:{protocol:"sftp", endpoint:"sftp://nas.test", path:"/backup"}},
+    ]);
+    if (path === "/api/nodes") return Promise.resolve([{id:"worker",name:"Worker",state:"ready",capabilities:{infrastructure:true}}]);
+    if (path === "/api/workloads") return Promise.resolve([{id:"api",name:"Orders",project:"Commerce",node:"Worker"}]);
+    if (path === "/api/workloads/api/registry") return Promise.resolve({registry_id:"second"});
+    if (method === "PUT" && path === "/api/registries/second") return Promise.resolve({id:"second"});
+    if (method === "POST" && path.endsWith("/test")) {
+      if (attempts++ === 0) throw new ApiError(502, "Connection failed");
+      return Promise.resolve({ok:true});
+    }
+    throw new Error("Unexpected request " + path);
+  });
+  const routeTree = createRootRoute({component: () => <Connections kind={kind} />});
+  const router = createRouter({routeTree, history:createMemoryHistory({initialEntries:["/"]})});
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+  return client;
+}
+
+function testFromWorker() {
+  const select = document.querySelector("select");
+  if (!select) throw new Error("Missing node selector");
+  fireEvent.change(select, {target:{value:"worker"}});
+  fireEvent.click(screen.getByRole("button", {name:"Run test"}));
+}
+
+it("switches registries on mobile and edits only the selected registry inline", async () => {
+  setup("registries");
+  fireEvent.click(await screen.findByRole("button", {name:"Switch"}));
+  const dialog = screen.getByRole("dialog", {name:"Switch registry"});
+  fireEvent.click(within(dialog).getByRole("button", {name:/Secondary/}));
+  expect(await screen.findByRole("link", {name:"Orders"})).toHaveAttribute("href", "/resources/api/registry");
+  expect(screen.getByRole("button", {name:"Delete registry"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", {name:"Edit"}));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByLabelText("Password or access token")).toHaveValue("");
+  expect(screen.getByRole("button", {name:"Switch"})).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Name"), {target:{value:"Secondary renamed"}});
+  fireEvent.click(screen.getByRole("button", {name:"Save changes"}));
+  await waitFor(() => expect(request).toHaveBeenCalledWith("PUT","/api/registries/second",{
+    name:"Secondary renamed", registry:{server:"second.test",username:"builder",password:""},
+  }));
+});
+
+it("routes failed registry tests to the selected credentials", async () => {
+  setup("registries", true);
+  fireEvent.click(await screen.findByRole("button", {name:/Secondary/}));
+  fireEvent.click(screen.getByRole("button", {name:"Test connection"}));
+  await screen.findByText("Worker", {selector:"option"});
+  testFromWorker();
+  expect(await screen.findByText(/pull access/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"Edit credentials"}));
+  expect(screen.getByLabelText("Registry host")).toHaveValue("second.test");
+});
+
+it("guides SSH host key verification and retries the saved location", async () => {
+  setup("storage-locations");
+  fireEvent.click(await screen.findByRole("button", {name:"Test"}));
+  await screen.findByText("Worker", {selector:"option"});
+  testFromWorker();
+  expect(await screen.findByText(/Confirm the SSH host key/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"Run test again"}));
+  expect(await screen.findByText("Connection test succeeded.")).toBeVisible();
+  expect(screen.queryByText("How to fix it")).toBeNull();
+  expect(request).toHaveBeenCalledWith("POST","/api/storage-locations/nas/test",{node_id:"worker"});
+});
+
+it("keeps the edit tied to the original registry when the directory refreshes", async () => {
+  const client = setup("registries", true);
+  fireEvent.click(await screen.findByRole("button", {name:"Edit"}));
+  fireEvent.change(screen.getByLabelText("Name"), {target:{value:"Renamed"}});
+  client.setQueryData(["connections", "registries"], [{id:"second", name:"Secondary", registry:{server:"second.test", username:"builder"}}]);
+  expect(await screen.findByText(/registry has changed or was removed/)).toBeVisible();
+  expect(screen.getByLabelText("Registry host")).toHaveValue("first.test");
+  expect(screen.getByRole("button", {name:"Save changes"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", {name:"Cancel"}));
+  expect(await screen.findByRole("heading", {name:"Secondary"})).toBeVisible();
 });

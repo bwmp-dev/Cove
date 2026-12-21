@@ -160,8 +160,10 @@ test("environment pause and resume: real worker keeps containers, policies and i
 
   // The pause operation stays in history with its own label without replacing the latest deployment.
   await page.goto(`/resources/${id}/operations`);
-  await expect(page.getByRole("link", { name: "Pause environment resource" }).first()).toBeVisible();
-  await page.goto(`/operations/${pauseOperation}`);
+  const history = page.getByRole("region", { name: "Operation history" });
+  await history.getByRole("button", { name: /^Pause environment resource/ }).first().click();
+  await page.getByRole("link", { name: "View full operation" }).click();
+  await expect(page).toHaveURL(new RegExp(`/operations/${pauseOperation}$`));
   await expect(page.getByText("Queued by an environment pause")).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel operation" })).toHaveCount(0);
   await capture(page, testInfo, "operation-pause");

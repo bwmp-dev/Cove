@@ -4,9 +4,12 @@ import { useState } from "react";
 import { request } from "../api/client";
 import { FilterSelect, FilterToolbar, NoMatches } from "../components/FilterToolbar";
 import { ClientPagination } from "../components/ListPagination";
+import { Dialog } from "../components/ConfirmDialog";
+import { formatAbsolute } from "../lib/format";
+
 import { RelativeTime } from "../components/RelativeTime";
 import { StatusLabel } from "../components/status";
-import { EmptyState, LoadingRows, PageHeader, QueryError, Section } from "../components/ui";
+import { Button, EmptyState, LoadingRows, PageHeader, QueryError, Section } from "../components/ui";
 import type { Tone } from "../lib/nodes";
 import { managesTeam } from "../lib/permissions";
 import { useCurrentTeam, useSession } from "../lib/session";
@@ -39,6 +42,8 @@ function result(status: number): Result {
 
 function Events() {
   const events = useQuery({ queryKey: ["audit"], queryFn: ({ signal }) => request<Event[]>("GET", "/api/audit", undefined, signal), refetchInterval: 15000 });
+  const [selected, setSelected] = useState<Event | null>(null);
+  const [actor, setActor] = useState("");
   const [search, setSearch] = useState("");
   const [outcome, setOutcome] = useState("");
   if (events.isPending) return <LoadingRows label="Loading audit events" />;
@@ -51,14 +56,16 @@ function Events() {
   }
   if (events.data.length === 0) return <p className="px-4 py-3 text-[13px] text-fg-muted">No actions have been recorded yet.</p>;
   const query = search.trim().toLowerCase();
-  const filtering = Boolean(query || outcome);
+  const filtering = Boolean(query || outcome || actor);
   const filtered = events.data.filter((event) => {
+    if (actor && event.actor !== actor) return false;
     if (outcome && result(event.status) !== outcome) return false;
     return !query || [event.actor, event.action, event.subject, event.details?.reason ?? ""].some((value) => value.toLowerCase().includes(query));
   });
   const reset = () => {
     setSearch("");
     setOutcome("");
+    setActor("");
   };
   return (
     <>
@@ -79,11 +86,15 @@ function Events() {
             </option>
           ))}
         </FilterSelect>
+        <FilterSelect id="audit-actor" label="Actor" value={actor} onChange={setActor}>
+          <option value="">All actors</option>
+          {[...new Set([actor, ...events.data.map(event => event.actor)])].filter(Boolean).sort().map(value => <option key={value} value={value}>{value}</option>)}
+        </FilterSelect>
       </FilterToolbar>
       {filtered.length === 0 ? (
         <NoMatches what="events" scope="None of the 100 most recent events match the search and filters." onReset={reset} />
       ) : (
-        <ClientPagination rows={filtered} resetKey={`${query}|${outcome}`} label="Audit event pages" noun="events">
+        <ClientPagination rows={filtered} resetKey={JSON.stringify([query, outcome, actor])} label="Audit event pages" noun="events">
           {(rows) => (
         <table className="w-full table-fixed text-left">
           <caption className="sr-only">Audit events</caption>
@@ -110,7 +121,7 @@ function Events() {
               return (
                 <tr key={event.id} className={tableRowClass}>
                   <td className="py-2 pr-4 pl-4">
-                    <p className="font-mono text-xs break-all text-fg">{event.action}</p>
+                    <button className="text-left font-mono text-xs break-all text-fg hover:underline pointer-coarse:min-h-10" onClick={() => setSelected(event)}>{event.action}</button>
                     {event.subject && <p className="mt-0.5 text-xs break-all text-fg-muted">{event.subject}</p>}
                     {event.details?.reason && <p className="mt-0.5 text-xs whitespace-pre-wrap break-words text-fg-muted">Reason: {event.details.reason}</p>}
                     <p className="mt-0.5 text-xs break-all text-fg-muted md:hidden">{event.actor}</p>
@@ -129,6 +140,21 @@ function Events() {
           )}
         </ClientPagination>
       )}
+      <Dialog drawer open={selected !== null} title="Event detail" onClose={() => setSelected(null)}>
+        {selected && (
+          <div className="space-y-4 [overflow-wrap:anywhere]">
+            <p className="font-mono text-fg">{selected.action}</p>
+            <StatusLabel tone={results[result(selected.status)].tone} label={`${results[result(selected.status)].label} · ${selected.status}`} />
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-y border-line py-4">
+              <dt>When</dt><dd>{formatAbsolute(selected.created_at)}</dd>
+              <dt>Actor</dt><dd>{selected.actor || "Unknown"}</dd>
+              <dt>Subject</dt><dd>{selected.subject || "No subject"}</dd>
+              {selected.details?.reason && <><dt>Reason</dt><dd className="whitespace-pre-wrap">{selected.details.reason}</dd></>}
+            </dl>
+            {selected.actor && <Button onClick={() => { reset(); setActor(selected.actor); setSelected(null); }}>Show events by this actor</Button>}
+          </div>
+        )}
+      </Dialog>
     </>
   );
 }

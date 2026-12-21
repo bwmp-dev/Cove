@@ -122,10 +122,11 @@ function BucketDetails({ workload, bucket, manager }: { workload: Workload; buck
       ) : (
         <div className="space-y-1.5">
           <p className="text-[13px] text-fg">Bound variables, applied on this resource's next deploy:</p>
-          <ul aria-label="Bound S3 variables" className="flex flex-wrap gap-x-4 gap-y-1">
+          <ul aria-label="Bound S3 variables" className="divide-y divide-line">
             {boundKeys.map((key) => (
-              <li key={key} className="font-mono text-xs text-fg-muted">
-                {key}
+              <li key={key} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                <code className="break-all">{key}</code>
+                <span className="text-fg-muted">Managed · Value hidden</span>
               </li>
             ))}
           </ul>
@@ -148,6 +149,7 @@ function BucketDetails({ workload, bucket, manager }: { workload: Workload; buck
         </div>
       )}
       <ConfirmDialog open={confirm} title="Revoke bucket access?" confirmLabel="Revoke access" danger pending={revoke.isPending} onCancel={() => setConfirm(false)} onConfirm={() => revoke.mutate()}>
+        <p className="mb-3 break-all font-mono text-xs">{bucket.bucket} · {bucket.endpoint}</p>
         Cove deletes the scoped key and removes the bindings it created. Applications using these credentials stop working after their next deploy or when the key is checked. The bucket and its data are kept in Garage for recovery or deliberate deletion. Move backup policies and other bindings to this bucket first.
       </ConfirmDialog>
     </div>
@@ -169,11 +171,7 @@ function ProvisionForm({ workload }: { workload: Workload }) {
     onSettled: () => Promise.all([client.invalidateQueries({ queryKey: bucketsKey(workload.id) }), client.invalidateQueries({ queryKey: keys.workload(workload.id) }), client.invalidateQueries({ queryKey: ["connections", "storage-locations"] })]),
   });
   const candidates = (resources.data ?? []).filter((item) => item.id !== workload.id && item.kind !== "database" && can(item.permissions, "edit") && can(item.permissions, "read_secrets"));
-  // Clients reach the S3 endpoint at its public exact HTTPS hostname. A wildcard is not an address, a LAN or Tailscale
-  // hostname is not served publicly, and a raw TCP or UDP route has no hostname, so none of them is offered.
-  const routes = (detail.data?.routes ?? []).filter((route) => route.service === garageService && route.port === garagePort && isLinkableRoute(route));
-  const garage = detail.data ? /dxflrs\/garage:/.test(detail.data.compose) : false;
-  const selectedDomain = routes.some((route) => route.domain === domain) ? domain : (routes[0]?.domain ?? "");
+  const { routes, garage, selectedDomain } = garageEndpoint(detail.data, domain);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -228,12 +226,12 @@ function ProvisionForm({ workload }: { workload: Workload }) {
           <span className="mt-0.5 block text-xs text-fg-muted">Created after provisioning succeeds and offered in backup policies. No policy is configured automatically.</span>
         </span>
       </label>
-      {provision.isError && (
-        <Notice tone="error" title={isStatus(provision.error, 502) ? "Provisioning was not confirmed" : "Could not provision the bucket"}>
-          {errorMessage(provision.error)}
-          {isStatus(provision.error, 502) ? " The request is retained; retry it from this page instead of provisioning again." : ""}
-        </Notice>
-      )}
+      {provision.isError && <ProvisionError error={provision.error} />}
+      {garage && selectedDomain && <DefinitionList items={[
+        { term: "Consumer", value: workload.name },
+        { term: "S3 endpoint", value: <code className="break-all">{selectedDomain}</code> },
+        { term: "Team backup destination", value: backup ? "Create after provisioning" : "None" },
+      ]} />}
       <p className="text-xs text-fg-muted">Cove creates a bucket and a key limited to it, then binds {boundKeys.join(", ")}. Existing variables with these names are not overwritten. Deploy this resource afterwards to use them.</p>
       <div className="flex justify-end">
         <Button type="submit" variant="primary" disabled={!online || !storage || !garage || !selectedDomain || !sameNode} pending={provision.isPending}>
@@ -280,5 +278,23 @@ function GarageEndpoint({ detail, routes, garage, selected, onSelect }: { detail
         </Field>
       )}
     </>
+  );
+}
+
+function garageEndpoint(detail: Workload | undefined, domain: string) {
+  // Clients reach the S3 endpoint at its public exact HTTPS hostname. A wildcard is not an address, a LAN or Tailscale
+  // hostname is not served publicly, and a raw TCP or UDP route has no hostname, so none of them is offered.
+  const routes = (detail?.routes ?? []).filter((route) => route.service === garageService && route.port === garagePort && isLinkableRoute(route));
+  const garage = detail ? /dxflrs\/garage:/.test(detail.compose) : false;
+  const selectedDomain = routes.some((route) => route.domain === domain) ? domain : (routes[0]?.domain ?? "");
+  return { routes, garage, selectedDomain };
+}
+
+function ProvisionError({ error }: { error: Error }) {
+  return (
+    <Notice tone="error" title={isStatus(error, 502) ? "Provisioning was not confirmed" : "Could not provision the bucket"}>
+      {errorMessage(error)}
+      {isStatus(error, 502) ? " The request is retained; retry it from this page instead of provisioning again." : ""}
+    </Notice>
   );
 }

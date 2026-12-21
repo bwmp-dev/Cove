@@ -189,3 +189,9 @@ export function withReason<T extends object>(body: T, reason: string): T & { rea
 export function overrideEligible(operation: Operation) {
   return Boolean(operation.can_override) && operation.state === "queued" && (operation.action === "deploy" || operation.action === "rollback") && !operation.cancel_requested && !operation.emergency_override_at;
 }
+
+export function previousSuccess(operation: Operation, history: Operation[]) {
+  return history.filter(row => row.workload_id === operation.workload_id && row.action === operation.action &&
+    row.state === "succeeded" && Date.parse(row.created_at) < Date.parse(operation.created_at))
+    .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];
+}

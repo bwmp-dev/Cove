@@ -50,12 +50,17 @@ test("environment previews: recipe from a real deployment, preview states and co
   await page.getByLabel("Project name", { exact: true }).fill("Preview recipe project");
   await page.getByRole("button", { name: "Create project", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Preview recipe project", exact: true })).toBeVisible();
-  await page.getByRole("navigation", { name: "Project sections" }).getByRole("link", { name: /production/ }).click();
+  await expect(page.getByRole("navigation", { name: "Project sections" }).getByRole("link", { name: /production/ })).toHaveAttribute("aria-current", "page");
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-  await page.getByRole("button", { name: "Custom Compose or Git" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("preview-api");
-  await chooseOption(page.getByLabel("Node", { exact: true }), "ready-browser-worker");
+  await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Compose file", { exact: true }).fill("services:\n  app:\n    image: busybox:1.37\n    command: [sh, -c, 'sleep 300']\n    healthcheck:\n      test: [CMD, 'true']\n      interval: 1s\n");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("preview-api");
+  await expect(page.getByLabel("Project and environment", { exact: true })).toContainText("Preview recipe project / production");
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name: "preview-api", exact: true })).toBeVisible();
   const url = page.url();
@@ -74,6 +79,7 @@ test("environment previews: recipe from a real deployment, preview states and co
   // The recipe plan is read from the deployed release on the worker.
   await page.goto(`/projects/${projectId}/previews`);
   await expect(page.getByRole("heading", { name: "Environment previews" })).toBeVisible();
+  await page.getByRole("group", { name: "Preview pages" }).getByRole("button", { name: "Recipe", exact: true }).click();
   await chooseOption(page.getByLabel("Production environment", { exact: true }), "production");
   const resources = page.locator("section", { has: page.getByRole("heading", { name: "Resources", exact: true }) });
   await expect(resources.getByText("Decide how previews use API_TOKEN.")).toBeVisible({ timeout: 60_000 });
@@ -116,7 +122,8 @@ test("environment previews: recipe from a real deployment, preview states and co
     });
   });
   await page.goto(`/projects/${projectId}/previews`);
-  const list = page.getByRole("list", { name: "Previews in Preview recipe project" });
+  const list = page.getByRole("region", { name: "Needs action", exact: true });
+  const running = page.getByRole("region", { name: /^Running/ });
   await expect(list.getByText("Awaiting approval")).toBeVisible();
   await expect(page.getByText("Waiting: 3 of 3 previews are in use.", { exact: false })).toBeVisible();
   await expect(list.getByText("branch deleted; runs the pinned production revision").first()).toBeVisible();
@@ -124,7 +131,22 @@ test("environment previews: recipe from a real deployment, preview states and co
   await expect.poll(() => calls.some((call) => call.method === "POST" && call.path === "/api/environment-previews/p-awaiting/approve")).toBe(true);
   await captureWidths(page, (width) => testInfo.outputPath(`previews-list-${width}.png`));
   await page.setViewportSize({ width: 1280, height: 900 });
-  await list.getByRole("button", { name: "Actions for preview checkout-redesign" }).click();
+  const checkout = running.getByRole("button", { name: "checkout-redesign", exact: true });
+  await checkout.click();
+  await expect(checkout).toHaveAttribute("aria-expanded", "true");
+  const inspector = page.getByRole("complementary", { name: "Preview checkout-redesign" });
+  const environment = `/projects/${projectId}/environments/p-ready-env`;
+  await expect(inspector.getByRole("link", { name: "Open environment" })).toHaveAttribute("href", environment);
+  await expect(inspector.getByRole("link", { name: "web-checkout-redesign.preview.example.com" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const drawer = page.getByRole("dialog", { name: "Preview checkout-redesign" });
+  await expect(drawer.getByRole("link", { name: "Open environment" })).toHaveAttribute("href", environment);
+  await expectNoHorizontalScroll(page);
+  await drawer.press("Escape");
+  await expect(drawer).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(checkout).toHaveAttribute("aria-expanded", "false");
+  await running.getByRole("button", { name: "Actions for preview checkout-redesign" }).click();
   await page.getByRole("menuitem", { name: "Delete preview" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete checkout-redesign?" });
   await expect(dialog.getByRole("button", { name: "Delete preview" })).toBeDisabled();
@@ -144,7 +166,7 @@ test("environment previews: recipe from a real deployment, preview states and co
   });
   // Fixture: the intercepted preview environment does not exist in the database, so its pause state is intercepted too.
   await page.route("**/api/environments/p-ready-env/suspension", (route) => route.fulfill({ json: { paused: false, phase: "active", resources: [] } }));
-  await page.goto(`/projects/${projectId}/environments/p-ready-env`);
+  await page.goto(environment);
   await expect(page.getByRole("heading", { name: "Preview checkout-redesign" })).toBeVisible();
   await expect(page.getByText("14 tables and 182340 rows verified", { exact: false }).first()).toBeAttached();
   await expect(page.getByRole("link", { name: "web-checkout-redesign.preview.example.com" })).toBeVisible();

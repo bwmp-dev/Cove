@@ -135,3 +135,13 @@ export function httpsLinkError(value: string, what: string): string | null {
   if (value.trim() === "") return `Enter the ${what} link.`;
   return httpsURL(value.trim()) ? null : "Use an HTTPS URL without credentials or a fragment.";
 }
+
+export interface TemplateSetupValues {
+  values: Record<string, string>;
+  hostname: string;
+  acknowledged: boolean;
+}
+
+export function templateSetup(template: CatalogueTemplate): TemplateSetupValues {
+  return { values: initialValues(template), hostname: "", acknowledged: false };
+}

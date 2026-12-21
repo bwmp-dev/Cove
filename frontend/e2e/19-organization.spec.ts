@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 const password = process.env.COVE_BROWSER_PASSWORD ?? "";
 const widths = [390, 768, 1440];
@@ -17,13 +17,6 @@ test.afterEach(() => {
     if (networks.length) execFileSync("docker", ["network", "rm", ...networks]);
   }
 });
-
-async function chooseOption(control: Locator, label: string) {
-  await control.click();
-  const list = control.page().getByRole("listbox");
-  await expect(list).toBeVisible();
-  await list.getByRole("option", { name: label, exact: true }).click();
-}
 
 async function openProjectOverview(page: Page) {
   // Creating a project with its default production environment lands on that environment.
@@ -51,10 +44,14 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 
 async function createResource(page: Page, name: string) {
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-  await page.getByRole("button", { name: "Custom Compose or Git" }).click();
-  await page.getByLabel("Name", { exact: true }).fill(name);
-  await chooseOption(page.getByLabel("Node", { exact: true }), "ready-browser-worker");
+  await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Compose file", { exact: true }).fill(compose(name));
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   // Playwright fill types into CodeMirror with non-breaking-space indentation, so the exact YAML is saved through the API before any deploy.

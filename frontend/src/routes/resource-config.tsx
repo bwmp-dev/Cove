@@ -1,3 +1,6 @@
+import { ResourcePreflight } from "./preflight";
+import { ConfigurationLinks } from "../components/ConfigurationLinks";
+import { Dialog } from "../components/ConfirmDialog";
 import { Select } from "../components/Select";
 import { formText } from "../lib/form-data";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -5,6 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../api/client";
 import { useUpdateRoutes, useUpdateWorkload } from "../api/mutations";
+import { NodeUsage } from "../components/NodeContext";
 import { keys, nodesQuery, operationQuery, workloadOperationsQuery } from "../api/queries";
 import type { Workload, WorkloadInput, DeploymentHooks, FileSecret, Route, RouteCertificate } from "../api/types";
 import { certificateChallengesQuery, certificateIssuersQuery, certificatesQuery, certificateZonesQuery } from "../api/certificates";
@@ -78,6 +82,7 @@ export function ResourceDeploymentSafety() {
   return (
     <>
       <DeploymentSafetyForm workload={resource} />
+      <ResourcePreflight key={JSON.stringify([resource.guarded_deploy, resource.rollout])} />
       {rolloutsApply(resource) && <UnhealthyRestartSettings workload={resource} />}
       {rolloutsApply(resource) && <IdleSleepSettings workload={resource} />}
       {rolloutsApply(resource) && <CpuAutoscaleSettings workload={resource} />}
@@ -113,10 +118,7 @@ function DeploymentSafetyForm({ workload }: { workload: Workload }) {
   const [draft, setDraft] = useState(() => rolloutDraft(workload.rollout));
   const [errors, setErrors] = useState<WorkloadFormErrors>({});
   const [rolloutErrors, setRolloutErrors] = useState<RolloutErrors>({});
-  const applies = rolloutsApply(workload);
-  const strategySelected = applies && draft.strategy !== "disabled";
-  const rolloutDirty = applies && rolloutChanged(draft, workload.rollout);
-  const dirty = guarded !== Boolean(workload.guarded_deploy) || rolloutDirty;
+  const { applies, strategySelected, rolloutDirty, dirty } = deploymentChanges(workload, draft, guarded);
   const rolloutLocked = !editable || !supported || update.isPending;
 
   function change(next: (current: RolloutDraft) => RolloutDraft) {
@@ -159,6 +161,7 @@ function DeploymentSafetyForm({ workload }: { workload: Workload }) {
         <div className="space-y-5">
           {editable ? <SaveBlockers workload={workload} /> : <ViewOnly />}
           <RolloutAvailability workload={workload} editable={editable} />
+          <StrategySummary workload={workload} draft={draft} guarded={guarded} dirty={dirty} />
           <SettingRows>
             {applies && <RolloutStrategyRows id={id} draft={draft} errors={rolloutErrors} disabled={rolloutLocked} onChange={change} />}
             <GuardedDeploymentSwitch
@@ -183,6 +186,13 @@ function DeploymentSafetyForm({ workload }: { workload: Workload }) {
               rejected. A brief interruption is possible: it is a health check before replacement, not a traffic handoff.
             </Notice>
           )}
+          {guarded && !strategySelected && <ol className="divide-y divide-line text-[13px]">
+            <li className="py-2">1. Start and health-check a temporary candidate.</li>
+            <li className="py-2">2. Replace the application only after the check passes.</li>
+            <li className="py-2">3. Recover the previous release if replacement fails.</li>
+          </ol>}
+          {dirty && <Notice>Preflight inspects saved settings. Save changes and run it again to inspect the proposed strategy.</Notice>}
+          <ConfigurationLinks resourceId={workload.id} pages={["source", "hooks", "configuration-history"]} />
           {Object.keys(rolloutErrors).length > 0 && <Notice tone="error" title="Check the deployment settings">Fix the highlighted fields.</Notice>}
           <FormError errors={errors} error={update.error} />
         </div>
@@ -322,6 +332,25 @@ export function ResourceGeneral() {
   );
 }
 
+function ChangeReview({ title, items }: { title: string; items: [string, string, string][] }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button onClick={() => setOpen(true)}>{title}</Button>
+    <Dialog drawer open={open} title={title} onClose={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>Back to edit</Button>}>
+      <p>{nextDeploy}</p>
+      <dl className="divide-y divide-line">
+        {items.filter(([, before, after]) => before !== after).map(([label, before, after]) =>
+          <div key={label} className="space-y-1 break-all py-3">
+            <dt className="font-medium text-fg">{label}</dt>
+            <dd>Saved: {before || "Not set"}</dd>
+            <dd>Proposed: {after || "Not set"}</dd>
+          </div>
+        )}
+      </dl>
+    </Dialog>
+  </>;
+}
+
 function GeneralForm({ workload, nodeName }: { workload: Workload; nodeName: string }) {
   const id = useId();
   const { update, saved, save } = useSectionSave(workload);
@@ -395,6 +424,11 @@ function GeneralForm({ workload, nodeName }: { workload: Workload; nodeName: str
             </div>
           )}
           </SettingRows>
+          {dirty && <ChangeReview title="Review general changes" items={[
+            ["Name", saved.name, values.name],
+            ["Type", saved.kind, values.kind],
+            ["Job service", saved.kind === "job" ? saved.jobService : "", values.kind === "job" ? values.jobService : ""],
+          ]} />}
           <FormError errors={errors} error={update.error} />
         </fieldset>
       </Section>
@@ -484,7 +518,9 @@ function SourceSummary({ workload }: { workload: Workload }) {
 }
 
 function SourceForm({ workload }: { workload: Workload }) {
-  const { update, saved, save } = useSectionSave(workload);
+  const { update, saved } = useSectionSave(workload);
+  const [review, setReview] = useState<{ input: WorkloadInput; original: Workload } | null>(null);
+  const stale = review && review.original !== workload;
   const blocked = useSaveBlocked(workload.id);
   const [values, setValues] = useState(saved);
   const [errors, setErrors] = useState<WorkloadFormErrors>({});
@@ -504,7 +540,15 @@ function SourceForm({ workload }: { workload: Workload }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const { sourceKind, compose, repository, branch, composePath, inlineCompose, watchPaths, token, sshHostKey } = values;
-    setErrors(save({ sourceKind, compose, repository, branch, composePath, inlineCompose, watchPaths, token, sshHostKey }, event.currentTarget, () => setValues((current) => ({ ...current, token: "" }))));
+    if (!dirty || blocked || update.isPending || review) return;
+    const result = validateWorkload({ ...saved, sourceKind, compose, repository, branch, composePath, inlineCompose, watchPaths, token, sshHostKey }, "edit");
+    setErrors(result.errors);
+    if (!result.input) {
+      focusFirstInvalid(event.currentTarget);
+      return;
+    }
+    update.reset();
+    setReview({ input: result.input, original: workload });
   }
 
   return (
@@ -516,6 +560,7 @@ function SourceForm({ workload }: { workload: Workload }) {
         description={`Where the Compose definition comes from. ${nextDeploy}`}
         footer={
           <SaveBar
+            label="Review changes"
             dirty={dirty}
             pending={update.isPending}
             blocked={blocked}
@@ -545,8 +590,42 @@ function SourceForm({ workload }: { workload: Workload }) {
           <FormError errors={errors} error={update.error} />
         </fieldset>
       </Section>
+      {review && <Dialog drawer open title="Review source changes" onClose={() => setReview(null)} footer={<>
+        <Button onClick={() => setReview(null)} disabled={update.isPending}>Back to edit</Button>
+        <Button variant="primary" disabled={blocked || !!stale} pending={update.isPending} onClick={() => {
+          update.mutate(review.input, { onSuccess: () => {
+            setValues(current => ({ ...current, token: "" }));
+            setReview(null);
+          } });
+        }}>Save source</Button>
+      </>}>
+        <p>{nextDeploy} No repository access or builds are tested here.</p>
+        <div className="mt-3 grid gap-4">
+          <SourceReview title="Saved" source={review.original.source} token={review.original.has_source_token ? "Saved" : "None"} />
+          <SourceReview title="Proposed" source={review.input.source} token={review.input.source?.token ? "New token" : review.input.source && tokenSaved ? "Keep saved token" : "None"} />
+        </div>
+        {review.input.compose && review.input.compose !== review.original.compose && <p className="mt-3">Inline Compose content changed. Go back to inspect the file.</p>}
+        {review.original.has_source_token && (!review.input.source || !tokenSaved) && <Notice tone="warn">The previous repository token will be removed.</Notice>}
+        {stale && !update.isPending && <Notice tone="warn">The resource changed during review. Go back and review again.</Notice>}
+        {update.isError && <Notice tone="error">{errorMessage(update.error)}</Notice>}
+      </Dialog>}
     </form>
   );
+}
+
+function SourceReview({ title, source, token }: { title: string; source: WorkloadInput["source"] | undefined; token: string }) {
+  return <div className="border-t border-line pt-3">
+    <h3 className="text-[13px] font-semibold text-fg">{title}</h3>
+    {source ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 break-all pt-2 text-xs">
+      <dt>Repository</dt><dd>{source.repository}</dd>
+      <dt>Branch</dt><dd>{source.branch}</dd>
+      <dt>Compose</dt><dd>{source.inline_compose ? "Managed in Cove" : source.compose_path}</dd>
+      <dt>Watch paths</dt><dd className="whitespace-pre-wrap">{source.watch_paths?.join("\n") || "All paths"}</dd>
+      {isSSHRepository(source.repository)
+        ? <><dt>Host public key</dt><dd>{source.ssh_host_key}</dd></>
+        : <><dt>Access token</dt><dd>{token}</dd></>}
+    </dl> : <p>Inline Compose file</p>}
+  </div>;
 }
 
 export function ResourceEnvironment() {
@@ -632,6 +711,8 @@ function EnvironmentForm({ workload, savedKeys }: { workload: Workload; savedKey
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<WorkloadFormErrors>({});
   const dirty = rows.length > 0 || removed.size > 0;
+  const [filter, setFilter] = useState("");
+  const visible = savedKeys.filter(key => key.toLowerCase().includes(filter.trim().toLowerCase()));
 
   function reset() {
     setRows([]);
@@ -671,15 +752,17 @@ function EnvironmentForm({ workload, savedKeys }: { workload: Workload; savedKey
           <SaveBlockers workload={workload} />
           <div className="space-y-2">
             <h3 className="text-[13px] font-medium text-fg">Saved variables</h3>
+            {savedKeys.length > 0 && <input type="search" className={inputClass} aria-label="Find saved variable" placeholder="Find by name" value={filter} onChange={event => setFilter(event.target.value)} />}
+            {savedKeys.length > 0 && visible.length === 0 && <p className="text-xs text-fg-muted">No matching variables.</p>}
             {savedKeys.length === 0 ? (
               <p className="text-[13px] text-fg-muted">No variables are saved.</p>
             ) : (
               <ul aria-label="Saved variables" className="divide-y divide-line rounded-md border border-line">
-                {savedKeys.map((key) => {
+                {visible.map((key) => {
                   const removing = removed.has(key);
                   return (
-                    <li key={key} className="flex items-center justify-between gap-4 px-3 py-1.5">
-                      <span className={`truncate font-mono text-xs ${removing ? "text-fg-subtle line-through" : "text-fg"}`}>{key}</span>
+                    <li key={key} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+                      <span className={`break-all font-mono text-xs ${removing ? "text-fg-subtle line-through" : "text-fg"}`}>{key}</span>
                       <span className="flex shrink-0 items-center gap-3">
                         <span className="text-xs text-fg-subtle">{removing ? "Removed on save" : "Value hidden"}</span>
                         <Button variant="ghost" size="sm" aria-pressed={removing} aria-label={removing ? `Keep ${key}` : `Remove ${key}`} onClick={() => toggle(key)}>
@@ -1066,10 +1149,15 @@ export function ResourceRegistryPage() {
 
 export function ResourceLimits() {
   const workload = useResource();
+  const nodes = useQuery(nodesQuery);
+  const node = nodes.data?.find(item => item.id === workload.node_id);
   // Each form is keyed by its own fields, so saving one does not discard an unsaved draft in the other.
   const cpuKey = JSON.stringify(Object.entries(workload.limits ?? {}).filter(([, limit]) => !isGPUOnly(limit)).map(([service, limit]) => [service, limit.cpus, limit.memory_mb]));
   // Managed database engines refuse GPU assignments.
-  return <><LimitsForm key={cpuKey} workload={workload} />{!workload.database && <GPUAssignments workload={workload} />}<RightSizing workloadId={workload.id} limits={workload.limits} /></>;
+  return <><LimitsForm key={cpuKey} workload={workload} />{!workload.database && <GPUAssignments workload={workload} />}<RightSizing workloadId={workload.id} limits={workload.limits} />
+    {node && <NodeUsage node={node} />}
+    {nodes.isError && <Notice tone="warn">Node usage unavailable. {errorMessage(nodes.error)}</Notice>}
+  </>;
 }
 
 function GPUAssignments({ workload }: { workload: Workload }) {
@@ -1095,6 +1183,11 @@ function LimitsForm({ workload }: { workload: Workload }) {
   const [error, setError] = useState("");
   const editable = can(workload.permissions, "edit");
   const dirty = JSON.stringify(initial) !== JSON.stringify(rows);
+  function totals(entries: typeof rows) {
+    const cpu = entries.reduce((total, row) => total + Number(row.cpus), 0);
+    const memory = entries.reduce((total, row) => total + Number(row.memory), 0);
+    return `${Number(cpu.toFixed(2))} CPUs and ${memory} MiB`;
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const limits: Record<string, { cpus: number; memory_mb: number }> = {};
@@ -1121,11 +1214,17 @@ function LimitsForm({ workload }: { workload: Workload }) {
         <fieldset disabled={!editable || update.isPending} className="space-y-4">
           {rows.map((row, index) => <div key={index} className="grid gap-3 sm:grid-cols-3">
             <Field id={`${id}-${index}-service`} label="Compose service"><input id={`${id}-${index}-service`} className={inputClass} value={row.service} onChange={(event) => change(index, "service", event.target.value)} required /></Field>
-            <Field id={`${id}-${index}-cpu`} label="CPU cores"><input id={`${id}-${index}-cpu`} className={inputClass} type="number" min="0.01" max="1024" step="0.01" value={row.cpus} onChange={(event) => change(index, "cpus", event.target.value)} /></Field>
-            <Field id={`${id}-${index}-memory`} label="Memory (MiB)"><input id={`${id}-${index}-memory`} className={inputClass} type="number" min="6" max="16777216" step="1" value={row.memory} onChange={(event) => change(index, "memory", event.target.value)} /></Field>
+            <Field id={`${id}-${index}-cpu`} label="CPU cores" hint={!row.cpus ? "Inherits Compose" : "Override"}><input id={`${id}-${index}-cpu`} className={inputClass} type="number" min="0.01" max="1024" step="0.01" value={row.cpus} onChange={(event) => change(index, "cpus", event.target.value)} /></Field>
+            <Field id={`${id}-${index}-memory`} label="Memory (MiB)" hint={!row.memory ? "Inherits Compose" : "Override"}><input id={`${id}-${index}-memory`} className={inputClass} type="number" min="6" max="16777216" step="1" value={row.memory} onChange={(event) => change(index, "memory", event.target.value)} /></Field>
             {editable && <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => setRows((current) => current.filter((_, position) => position !== index))}>Remove {row.service || "service"}</Button>}
           </div>)}
           {editable && <Button disabled={rows.length >= 64} onClick={() => setRows((current) => [...current, { service: "", cpus: "", memory: "" }])}>Add service limit</Button>}
+          {dirty && <div className="space-y-1 border-t border-line pt-3 text-xs text-fg-muted">
+            <h3 className="text-[13px] font-semibold text-fg">Explicit limits</h3>
+            <p>Saved: {totals(initial)}</p>
+            <p>Proposed: {totals(rows)}</p>
+            <p>Totals exclude limits inherited from Compose. Node capacity and team quota are not checked here.</p>
+          </div>}
           {error && <Notice tone="error" title="Check resource limits">{error}</Notice>}
           {update.error && <Notice tone="error" title="Could not save limits">{errorMessage(update.error)}</Notice>}
           <p className="text-xs text-fg-muted">These limits cover running containers, not builds or persistent disk usage. Removing a limit restores the setting from Compose on the next deploy.</p>
@@ -1136,10 +1235,35 @@ function LimitsForm({ workload }: { workload: Workload }) {
   </form>;
 }
 
+function exceedsHookLimit(value: string) {
+  return new TextEncoder().encode(value.trim()).length > 8192;
+}
+
+function HookCommand({ phase, initial }: { phase: "before" | "after"; initial: string }) {
+  const [command, setCommand] = useState(initial);
+  const id = phase + "-command";
+  const tooLong = exceedsHookLimit(command);
+  const error = tooLong ? "Shorten this command. Some characters take more space." : undefined;
+  return (
+    <Field id={id} label={`${phase === "before" ? "Pre" : "Post"}-deployment command`}
+      error={error}
+      hint={`${Array.from(command).length} characters. Leave empty to disable. Reference environment variables instead of embedding credentials.`}>
+      <textarea className={inputClass} id={id} name={id} rows={3} maxLength={8192} value={command}
+        aria-invalid={tooLong} aria-describedby={tooLong ? id+"-error" : id+"-hint"}
+        onChange={event => {
+          const value = event.target.value;
+          event.target.setCustomValidity(exceedsHookLimit(value) ? "Shorten this command." : "");
+          setCommand(value);
+        }} />
+    </Field>
+  );
+}
+
 export function ResourceHooks() {
  const workload=useResource();
  const {save,update}=useSectionSave(workload);
  const blocked=useSaveBlocked(workload.id);
+ const [editing, setEditing] = useState(false);
  const [errors,setErrors]=useState<WorkloadFormErrors>({});
  function submit(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
@@ -1149,18 +1273,60 @@ export function ResourceHooks() {
    const command=formText(data, `${phase}-command`).trim();
    if(command) hooks[phase]={command,service:formText(data, `${phase}-service`).trim()};
   }
-  setErrors(save({},event.currentTarget,undefined,input=>{input.hooks=hooks;}));
+  setErrors(save({},event.currentTarget,() => setEditing(false),input=>{input.hooks=hooks;}));
  }
+ const safeguards = (workload.hooks?.before_steps?.length || workload.hooks?.assertions) ? <div className="space-y-2"><p className="text-sm text-fg-muted">This resource also has deployment safeguards configured through the API. They run before the command below and are preserved when saving.</p><pre className="overflow-auto text-xs">{JSON.stringify({before_steps:workload.hooks.before_steps,assertions:workload.hooks.assertions},null,2)}</pre></div> : null;
  return <Section width="form" title="Deployment hooks" description="Commands run in temporary containers from the new service image, with its configured environment, mounts and networks. Dependencies are not started. Each command has a five-minute limit and requires sh in the image.">
-  {workload.kind==="job"?<Notice>Use the job's Compose command instead of deployment hooks.</Notice>:<form key={workload.id} className="space-y-4" onSubmit={submit}>
+  {workload.kind==="job"?<Notice>Use the job's Compose command instead of deployment hooks.</Notice>:!editing || !can(workload.permissions,"edit") ? <div className="divide-y divide-line">
+   {(["before","after"] as const).map(phase => <div key={phase} className="grid gap-2 py-3 sm:grid-cols-2">
+    <div><h3 className="text-[13px] font-semibold">{phase === "before" ? "Before deployment" : "After deployment"}</h3>
+    <p className="text-xs text-fg-muted">{phase === "before" ? "Failure prevents replacement." : "Failure leaves the new release running."}</p></div>
+    <div className="break-all font-mono text-xs">{workload.hooks?.[phase]?.service ?? "No command"}{workload.hooks?.[phase] && <textarea className={inputClass} readOnly rows={2} aria-label={phase === "before" ? "Pre-deployment command" : "Post-deployment command"} value={workload.hooks[phase].command} />}</div>
+   </div>)}
+   {safeguards}
+   {can(workload.permissions,"edit") && <Button onClick={() => setEditing(true)}>Edit hooks</Button>}
+  </div> : <Dialog drawer open title="Edit hooks" onClose={() => setEditing(false)}><form key={workload.id} className="space-y-4" onSubmit={submit}>
    <Notice tone="warn">A pre-deployment failure prevents application replacement. A post-deployment failure leaves the new release running and marks the operation failed. Database changes are never automatically undone; make migrations compatible with the previous release.</Notice>
-   {(workload.hooks?.before_steps?.length || workload.hooks?.assertions) ? <div className="space-y-2"><p className="text-sm text-fg-muted">This resource also has deployment safeguards configured through the API. They run before the command below and are preserved when saving.</p><pre className="overflow-auto text-xs">{JSON.stringify({before_steps:workload.hooks.before_steps,assertions:workload.hooks.assertions},null,2)}</pre></div> : null}
+   {safeguards}
    {(["before","after"] as const).map(phase=><div key={phase} className="space-y-3 border-b border-line pb-4">
     <Field id={`${phase}-service`} label={`${phase==="before"?"Pre":"Post"}-deployment service`}><input className={inputClass} id={`${phase}-service`} name={`${phase}-service`} defaultValue={workload.hooks?.[phase]?.service??""} disabled={!can(workload.permissions,"edit")} /></Field>
-    <Field id={`${phase}-command`} label={`${phase==="before"?"Pre":"Post"}-deployment command`} hint="Leave the command empty to disable. Reference environment variables instead of embedding credentials."><textarea className={inputClass} id={`${phase}-command`} name={`${phase}-command`} rows={3} maxLength={8192} defaultValue={workload.hooks?.[phase]?.command??""} disabled={!can(workload.permissions,"edit")} /></Field>
+    <HookCommand phase={phase} initial={workload.hooks?.[phase]?.command ?? ""} />
    </div>)}
    <FormError errors={errors} error={update.error}/>
    {can(workload.permissions,"edit")&&<div className="flex justify-end"><Button type="submit" variant="primary" pending={update.isPending} disabled={blocked}>Save hooks</Button></div>}
-  </form>}
+  </form></Dialog>}
  </Section>;
+}
+
+function StrategySummary({ workload, draft, guarded, dirty }: { workload: Workload; draft: RolloutDraft; guarded: boolean; dirty: boolean }) {
+  const applies = rolloutsApply(workload);
+  const strategySelected = applies && draft.strategy !== "disabled";
+  return (
+    <dl className="grid gap-3 text-[13px] sm:grid-cols-2">
+      <div>
+        <dt className="text-xs text-fg-muted">Saved strategy</dt>
+        <dd>
+          {applies && workload.rollout && workload.rollout.strategy !== "disabled"
+            ? workload.rollout.strategy
+            : workload.guarded_deploy
+              ? "Guarded deployment"
+              : "Standard deployment"}
+        </dd>
+      </div>
+      {dirty && (
+        <div>
+          <dt className="text-xs text-fg-muted">Proposed strategy</dt>
+          <dd>{strategySelected ? draft.strategy : guarded ? "Guarded deployment" : "Standard deployment"}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function deploymentChanges(workload: Workload, draft: RolloutDraft, guarded: boolean) {
+  const applies = rolloutsApply(workload);
+  const strategySelected = applies && draft.strategy !== "disabled";
+  const rolloutDirty = applies && rolloutChanged(draft, workload.rollout);
+  const dirty = guarded !== Boolean(workload.guarded_deploy) || rolloutDirty;
+  return { applies, strategySelected, rolloutDirty, dirty };
 }

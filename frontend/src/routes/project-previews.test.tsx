@@ -4,9 +4,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { request } from "../api/client";
-import { previewKeys, type EnvironmentPreview, type PreviewList, type PreviewResource, type RecipeView } from "../api/previews";
+import { previewKeys, type EnvironmentPreview, type PreviewList, type PreviewPlan, type PreviewResource, type RecipeView } from "../api/previews";
 import type { Project } from "../api/projects";
 import type { Permission } from "../api/types";
+import { lifecycleSteps } from "../components/PreviewLifecycle";
 import { editWithoutSecrets, secretsWithoutEdit } from "../test/permissions";
 import { PreviewStatus, ProjectPreviews } from "./project-previews";
 
@@ -33,16 +34,18 @@ const revision = "0123456789abcdef0123456789abcdef01234567";
 const digest = `registry.example.test/team/web@sha256:${"a".repeat(64)}`;
 const project: Project = { id: "p", name: "Shop", permissions: ["read", "operate", "edit"], environments: [{ id: "prod", name: "Production", permissions: ["edit"] }] };
 
+const plan: PreviewPlan = {
+  blocked: false,
+  dns: "",
+  example_hostnames: [],
+  repositories: [],
+  resources: [{ id: "web", name: "web", kind: "service", included: true, follows_branch: false, source_kind: "compose", services: [], volumes: [], variables: [], dependencies: [], routes: [], blockers: [], notes: [] }],
+};
+
 const view: RecipeView = {
   saved: true,
   recipe: { enabled: false, base_environment_id: "prod", branch_pattern: "staging/*", repositories: [], domain_template: "", access: "private", ttl_hours: 72, max_previews: 3, require_approval: true, resources: {} },
-  plan: {
-    blocked: false,
-    dns: "",
-    example_hostnames: [],
-    repositories: [],
-    resources: [{ id: "web", name: "web", kind: "service", included: true, follows_branch: false, source_kind: "compose", services: [], volumes: [], variables: [], dependencies: [], routes: [], blockers: [], notes: [] }],
-  },
+  plan,
 };
 
 const baseResource: PreviewResource = {
@@ -113,8 +116,9 @@ const imageReads = () => vi.mocked(request).mock.calls.filter(([method, path]) =
 it("labels CI previews and keeps the branch guard on manual creation", async () => {
   serve();
   renderWithClient(<ProjectPreviews />);
-  const list = await screen.findByRole("list", { name: "Previews in Shop" });
-  expect(within(list).getByText("CI-built images")).toBeInTheDocument();
+  const running = await screen.findByRole("region", { name: "Running · removed soonest first" });
+  expect(within(running).getByText("CI-built images")).toBeInTheDocument();
+  expect(screen.getByText(/Previews are turned off in the recipe/)).toBeInTheDocument();
   expect(screen.getByText(/repository branches and CI image submissions each create or update an isolated preview/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Submit|Deploy/ })).not.toBeInTheDocument();
 
@@ -129,6 +133,9 @@ it("labels CI previews and keeps the branch guard on manual creation", async () 
 it("saves an enabled recipe without repositories and rechecks the CI image scope", async () => {
   serve();
   renderWithClient(<ProjectPreviews />);
+  await screen.findByRole("region", { name: "Running · removed soonest first" });
+  expect(imageReads()).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Recipe" }));
   expect(await screen.findByText(/Previews can still come from CI-built images/)).toBeInTheDocument();
   await waitFor(() => expect(imageReads()).toBe(1));
   fireEvent.click(screen.getByRole("switch", { name: "Create previews" }));
@@ -158,7 +165,7 @@ it("refreshes the project hierarchy only when polling shows a preview environmen
     return base(method, path, ...rest);
   });
   const client = renderWithClient(<ProjectPreviews />);
-  await screen.findByRole("list", { name: "Previews in Shop" });
+  await screen.findByRole("region", { name: "Creating" });
   const poll = async (next: PreviewList | Error) => {
     list = next;
     await client.refetchQueries({ queryKey: previewKeys.list("p") });
@@ -226,4 +233,73 @@ it("reveals credentials on request to read_secrets without edit and keeps them o
   expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.state.data))).not.toContain("pr3view-secret");
   await user.click(screen.getByRole("button", { name: "Hide" }));
   expect(screen.queryByText("pr3view-secret")).not.toBeInTheDocument();
+});
+
+const lifecyclePermissions = ["read", "operate", "edit"] as const;
+const lifecyclePreview = (id: string, slug: string, state: EnvironmentPreview["state"], stage: EnvironmentPreview["stage"], expires: string | null): EnvironmentPreview => ({
+  id, project_id: "p", environment_id: `env-${id}`, base_environment_id: "prod", suffix: slug, slug, state, stage, detail: state === "failed" ? "Copy of ledger-db failed" : "", pinned: expires === null,
+  access: "private", delete_reason: "", last_activity_at: "2026-12-20T00:00:00Z", expires_at: expires, created_at: "2026-12-19T00:00:00Z",
+  branches: [{ repository_id: 1, repository: "finance/billing-api", branch: `feat/${slug}`, head: "3f2a91c0", checked_at: null }], resources: [], permissions: [...lifecyclePermissions], ci: false,
+});
+
+const lifecyclePreviews = [
+  lifecyclePreview("1", "invoice-pdf", "ready", "ready", "2026-12-26T00:00:00Z"),
+  lifecyclePreview("2", "audit-export", "ready", "ready", null),
+  lifecyclePreview("3", "fx-cache", "failed", "deploy", "2026-12-22T00:00:00Z"),
+  lifecyclePreview("4", "tax-rules", "creating", "data", "2026-12-27T00:00:00Z"),
+];
+
+function renderLifecyclePage() {
+  vi.mocked(request).mockImplementation((_method: string, path: string) => {
+    if (path === "/api/projects") return Promise.resolve([{ id: "p", name: "Finance", permissions: [...lifecyclePermissions], environments: [] }]);
+    if (path === "/api/projects/p/environment-previews") return Promise.resolve({ previews: lifecyclePreviews, waiting: [] });
+    if (path === "/api/projects/p/preview-images") return Promise.resolve(images);
+    if (path === "/api/projects/p/preview-recipe") {
+      return Promise.resolve({
+        saved: true,
+        plan: { ...plan, resources: [{ ...plan.resources[0]!, id: "r", name: "ledger-db", database: { engine: "postgresql", service: "db", name: "ledger", mode: "copy", supported: true } }] },
+        recipe: { enabled: true, base_environment_id: "prod", branch_pattern: "feat/*", repositories: [1, 2], domain_template: "{resource}-{preview}.preview.test", access: "private", ttl_hours: 144, max_previews: 4, require_approval: true, resources: {} },
+      });
+    }
+    if (path.startsWith("/api/environment-previews/")) return Promise.resolve(lifecyclePreviews.find((item) => path.endsWith(item.id)));
+    return Promise.reject(new Error(`unexpected ${path}`));
+  });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ProjectPreviews />
+    </QueryClientProvider>,
+  );
+}
+
+it("marks the stage a preview reached and where it failed", () => {
+  expect(lifecycleSteps({ state: "creating", stage: "data" }).map((step) => step.state)).toEqual(["done", "done", "current", "upcoming", "upcoming", "upcoming", "upcoming"]);
+  expect(lifecycleSteps({ state: "failed", stage: "deploy" })[4]!.state).toBe("failed");
+  expect(lifecycleSteps({ state: "ready", stage: "ready" }).every((step) => step.state === "done")).toBe(true);
+});
+
+it("groups previews by lifecycle, opens the inspector and guides a new request at capacity", async () => {
+  renderLifecyclePage();
+  const needsAction = await screen.findByRole("region", { name: "Needs action" });
+  expect(within(needsAction).getByText("fx-cache")).toBeInTheDocument();
+  const running = screen.getByRole("region", { name: "Running · removed soonest first" });
+  const text = running.textContent ?? "";
+  expect(text.indexOf("invoice-pdf")).toBeLessThan(text.indexOf("audit-export"));
+  expect(await screen.findByText(/feat\/\* in 2 repositories · private · approval required · 4 of 4 in use/)).toBeInTheDocument();
+
+  fireEvent.click(within(running).getByRole("button", { name: "invoice-pdf" }));
+  const inspector = await screen.findByRole("dialog", { name: "Preview invoice-pdf", hidden: true });
+  expect(within(inspector).getByRole("list", { name: "Preview lifecycle", hidden: true })).toBeInTheDocument();
+  fireEvent.click(within(inspector).getAllByRole("button", { name: "Close", hidden: true })[0]!);
+
+  fireEvent.click(screen.getByRole("button", { name: "New preview" }));
+  const dialog = await screen.findByRole("dialog", { name: "New preview", hidden: true });
+  fireEvent.change(within(dialog).getByLabelText("Branch", { selector: "input" }), { target: { value: "checkout" } });
+  expect(within(dialog).getByText("Skipped: you approve by creating it")).toBeInTheDocument();
+  expect(within(dialog).getByText(/ledger-db: copied from production/)).toBeInTheDocument();
+  expect(within(dialog).getByText("{resource}-checkout.preview.test, password protected")).toBeInTheDocument();
+  expect(within(dialog).getByText("No preview slot is free")).toBeInTheDocument();
+  expect(within(dialog).getByText(/feat\/checkout waits until a preview is removed/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Recipe" }));
+  expect(await screen.findByRole("button", { name: "Save recipe" })).toBeInTheDocument();
 });

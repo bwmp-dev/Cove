@@ -154,6 +154,14 @@ export function RouteEditor({ routes, errors = noErrors, policies, extensions, r
                     )}
                   </div>
                 )}
+                {!isPrivateVisibility(route.policy?.visibility) && !isWildcardHostname(route.domain.trim()) && route.domain && route.service && route.port && <details className="text-xs text-fg-muted">
+                  <summary className="cursor-pointer break-all py-2">Review {route.domain}</summary>
+                  <dl className="divide-y divide-line break-all">
+                    <div className="py-2"><dt>DNS</dt><dd>Point {route.domain} at the node serving this route.</dd></div>
+                    <div className="py-2"><dt>Proxy target</dt><dd className="font-mono">{route.service}:{route.port}</dd></div>
+                    <div className="py-2"><dt>TLS</dt><dd>Check the selected certificate source and make sure the node can serve HTTPS.</dd></div>
+                  </dl>
+                </details>}
               </li>
             );
           })}

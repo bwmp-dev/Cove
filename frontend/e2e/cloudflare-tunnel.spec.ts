@@ -15,6 +15,7 @@ const providerZone = "a".repeat(32);
 const base = process.env.COVE_BROWSER_BASE_PATH ?? "";
 const panelPath = (route: string) => `${base}${route}`;
 
+test.skip(!provider && !providerToken && !providerRoot, "Needs scripts/test-browser.py --cloudflare-tunnel");
 test.afterEach(cleanupBrowserResources);
 
 const web = "mkdir -p /www; echo tunnel-marker > /www/index.html; exec httpd -f -p 8080 -h /www";

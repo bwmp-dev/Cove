@@ -7,6 +7,7 @@ import { NotFound, RouteError } from "./components/RouteStates";
 import { TimezoneProvider } from "./components/TimezoneProvider";
 import { parseOperationsSearch } from "./lib/operations";
 import { basePath, withBasePath } from "./lib/base-path";
+import { parseResourceSearch } from "./lib/resource-health";
 import { safeRedirect } from "./lib/redirect";
 import { rememberTeam, selectedTeam } from "./lib/team";
 
@@ -103,7 +104,7 @@ const environmentRoute = createRoute({ getParentRoute: () => projectRoute, path:
 const projectPreviewsRoute = createRoute({ getParentRoute: () => projectRoute, path: "/previews", component: lazyRouteComponent(() => import("./routes/project-previews"), "ProjectPreviews") });
 const projectConfigurationRoute = createRoute({ getParentRoute: () => projectRoute, path: "/configuration", component: lazyRouteComponent(() => import("./routes/project-configuration"), "ProjectConfiguration") });
 
-const resourcesRoute = createRoute({ getParentRoute: () => appRoute, path: "/resources", component: lazyRouteComponent(() => import("./routes/workloads"), "WorkloadsPage") });
+const resourcesRoute = createRoute({ getParentRoute: () => appRoute, path: "/resources", validateSearch: parseResourceSearch, component: lazyRouteComponent(() => import("./routes/workloads"), "WorkloadsPage") });
 const resourceNewRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/resources/new",

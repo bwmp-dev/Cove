@@ -1,3 +1,5 @@
+import { ViewSwitcher } from "./ViewSwitcher";
+import { formatAbsolute } from "../lib/format";
 import { Select } from "./Select";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -13,7 +15,7 @@ import { backupDownloadUrl } from "../api/backup-transfers";
 import { backupScopeLabel, calendarRetention, downloadFileName, matchesPolicy, calendarTiers, databaseEngine, databaseEngines, INSTANCE_SCOPE_NAME, KEEP_LAST_MAX, parseSnapshotSpace, retentionSummary, SNAPSHOT_SPACE_NAME, SNAPSHOT_SWITCH_NAME, usesCalendarRetention, volumeMethodLabel, type CalendarRetention, type DatabaseBackup, type VolumeSnapshotPolicy } from "../lib/backups";
 import { buttonClass, inputClass } from "../lib/styles";
 import { BackupImport } from "./BackupImport";
-import { ConfirmDialog, Dialog } from "./ConfirmDialog";
+import { Dialog } from "./ConfirmDialog";
 import { RelativeTime } from "./RelativeTime";
 import { Button, Field, Notice, QueryError } from "./ui";
 import { VolumeSnapshotSettings } from "./VolumeSnapshotSettings";
@@ -74,6 +76,8 @@ function PolicyForm({ workloadId, initial, support, onClose, database }: { workl
   const client = useQueryClient();
   const online = useOnline();
   const locations = useQuery(connectionsQuery("storage-locations"));
+  const [interval, setIntervalHours] = useState(String(initial?.interval_hours ?? 24));
+  const [retention, setRetention] = useState(String(initial?.keep_last ?? 7));
   const [storage, setStorage] = useState(initial?.storage_id ?? "");
   // Managed databases offer only their own engine's online backup. The managed MongoDB template is a standalone server, which online
   // archives cannot back up, so it falls back to volume snapshots with MySQL and ClickHouse.
@@ -124,6 +128,11 @@ function PolicyForm({ workloadId, initial, support, onClose, database }: { workl
     save.mutate({ volume_snapshot: volumeSnapshot, database: engine ? { engine, service: text("db-service"), name: instanceScope ? INSTANCE_SCOPE_NAME : text("db-name") } : undefined, storage_id: storage, repository: text("repository").trim(), password: text("password"), access_key: text("access"), secret_key: text("secret"), keep_last: Number(text("keep")), ...calendar, interval_hours: Number(text("interval")), drill_interval_hours: Number(text("drill-interval")), ca_certificate: text("ca") });
   }
   return <form className="space-y-4" onSubmit={submit}>
+    {initial && <div className="break-all border-b border-line pb-3 text-xs">
+      <h3 className="mb-1 text-[13px] font-semibold text-fg">Current policy</h3>
+      <p>{initial.repository}</p>
+      <p>{retentionSummary(initial)}. {initial.interval_hours ? `Every ${initial.interval_hours} hours.` : "Manual backups only."}</p>
+    </div>}
     <Field id="backup-mode" label="Backup method" error={engineError}><Select id="backup-mode" className={inputClass} value={engine} aria-invalid={engineError ? true : undefined} aria-describedby={engineError ? "backup-mode-error" : undefined} onChange={event => { setEngine(event.target.value); setEngineError(undefined); }}><option value="">Volume snapshot</option>{databaseEngines.filter((item) => !database || item.value === logical).map((item) => <option key={item.value} value={item.value}>{item.option}</option>)}</Select></Field>
     {database && !logical && <p className="text-xs text-fg-muted">{engineName(database.engine)} uses consistent volume snapshots. Online backups are available for PostgreSQL, MariaDB, Redis and Valkey.</p>}
     {engineBlocked && <Notice tone="warn" title={`${selected.name} backups need an upgraded worker`}>Upgrade and verify {support.nodeName ?? "this resource's worker"} to back up MongoDB, Redis or Valkey online. Volume snapshots, PostgreSQL and MariaDB work on this worker.</Notice>}
@@ -140,13 +149,13 @@ function PolicyForm({ workloadId, initial, support, onClose, database }: { workl
     {!storage && <><Field id="backup-access" label="S3 access key" optional><input className={inputClass} id="backup-access" name="access" type="password" autoComplete="off" /></Field>
     <Field id="backup-secret" label="S3 secret key" optional hint="Leave credentials blank to keep saved values for the same repository."><input className={inputClass} id="backup-secret" name="secret" type="password" autoComplete="off" /></Field>
     <Field id="backup-ca" label="Private CA certificate" optional hint="PEM certificate for a private S3 endpoint. Public providers use the system trust store."><textarea className={inputClass} id="backup-ca" name="ca" defaultValue={initial?.ca_certificate ?? ""} rows={3} /></Field></>}
-    <Field id="backup-interval" label="Interval in hours" hint="0 means manual backups only."><input className={inputClass} id="backup-interval" name="interval" type="number" min={0} max={8760} defaultValue={initial?.interval_hours ?? 24} required aria-describedby="backup-interval-hint" /></Field>
+    <Field id="backup-interval" label="Interval in hours" hint="0 means manual backups only."><input className={inputClass} id="backup-interval" name="interval" type="number" min={0} max={8760} value={interval} onChange={event => setIntervalHours(event.target.value)} required aria-describedby="backup-interval-hint" /></Field>
     <fieldset className="min-w-0 space-y-3" aria-describedby="backup-retention-help">
       <legend className="text-[13px] font-semibold">Retention</legend>
       <p id="backup-retention-help" className="text-xs text-fg-muted">Cove keeps every snapshot matched by any rule: the latest snapshots, plus the newest snapshot from each of the most recent days, ISO weeks and calendar months (UTC) that have backups. Periods without backups do not use a slot. Set a period to 0 to turn it off. Older snapshots in this repository are pruned only after a successful backup.</p>
       {support.retention === false && <Notice tone="warn" title="Daily, weekly and monthly retention needs an upgraded worker">Upgrade and verify {support.nodeName ?? "this resource's worker"} to keep snapshots by day, week or month. Latest-snapshot retention works on every worker.</Notice>}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id="backup-keep" label="Latest snapshots" hint={`Always kept, 1 to ${KEEP_LAST_MAX}.`}><input className={inputClass} id="backup-keep" name="keep" type="number" min={1} max={KEEP_LAST_MAX} step={1} defaultValue={initial?.keep_last ?? 7} required aria-describedby="backup-keep-hint" /></Field>
+        <Field id="backup-keep" label="Latest snapshots" hint={`Always kept, 1 to ${KEEP_LAST_MAX}.`}><input className={inputClass} id="backup-keep" name="keep" type="number" min={1} max={KEEP_LAST_MAX} step={1} value={retention} onChange={event => setRetention(event.target.value)} required aria-describedby="backup-keep-hint" /></Field>
         {calendarTiers.map((tier) => {
           const id = `backup-${tier.key.replace("_", "-")}`;
           return <Field key={tier.key} id={id} label={tier.label} hint={`Last 0 to ${tier.max} ${tier.unit} with backups.`}><input className={inputClass} id={id} name={tier.key.replace("_", "-")} type="number" min={0} max={tier.max} step={1} defaultValue={savedCalendar[tier.key]} required aria-invalid={retentionError ? true : undefined} aria-describedby={retentionError ? `${id}-hint backup-retention-error` : `${id}-hint`} /></Field>;
@@ -154,6 +163,13 @@ function PolicyForm({ workloadId, initial, support, onClose, database }: { workl
       </div>
       {retentionError && <p id="backup-retention-error" className="text-xs text-bad">{retentionError}</p>}
     </fieldset>
+    <div className="border-t border-line pt-3 text-xs">
+      <h3 className="mb-1 text-[13px] font-semibold text-fg">Proposed schedule</h3>
+      <p>{interval === "" ? "Enter an interval." : Number(interval) === 0 ? "Manual backups only." : `Every ${interval} hours.`} {retention && `Keep the latest ${retention} snapshots plus any matched by calendar rules.`}</p>
+    </div>
+    {initial && Number(retention) > 0 && Number(retention) < initial.keep_last && <Notice tone="warn" title="Shorter retention">
+      Older snapshots outside all retention rules may be removed after the next successful backup.
+    </Notice>}
     {save.isError && <Notice tone="error">{errorMessage(save.error)}</Notice>}
     <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" pending={save.isPending} disabled={!online}>Save policy</Button><Button onClick={onClose} disabled={save.isPending}>Cancel</Button>{initial && <Button disabled={!online || save.isPending} onClick={() => save.mutate(null)}>Disable backups</Button>}</div>
   </form>;
@@ -198,9 +214,21 @@ function PolicySummary({ saved, canEdit, canBackup, canTransfer, transfersBlocke
 }
 
 function SnapshotList({ snapshots, row }: { snapshots: UseQueryResult<{ backups: Snapshot[] }>; row: (snapshot: Snapshot) => ReactNode }) {
+  const [filter, setFilter] = useState<"all" | "verified" | "unverified">("all");
+  if (snapshots.isPending) return <p role="status">Loading snapshots...</p>;
   if (snapshots.isError) return <QueryError what="backups" error={snapshots.error} onRetry={() => void snapshots.refetch()} />;
   if (!snapshots.data?.backups.length) return <p className="text-sm text-fg-muted">No backups yet.</p>;
-  return <ul className="divide-y divide-line">{snapshots.data.backups.map(row)}</ul>;
+  const backups = snapshots.data.backups;
+  const verified = backups.filter(snapshot => snapshot.verified_at).length;
+  const visible = backups.filter(snapshot => filter === "all" || Boolean(snapshot.verified_at) === (filter === "verified"));
+  return <>
+    <ViewSwitcher label="Restore verification" value={filter} onChange={setFilter} options={[
+      { value: "all", label: `Snapshots (${backups.length})` },
+      { value: "verified", label: `Verified (${verified})` },
+      { value: "unverified", label: `Unverified (${backups.length - verified})` },
+    ]} />
+    {visible.length ? <ul className="divide-y divide-line">{visible.map(row)}</ul> : <p>No snapshots match this filter.</p>}
+  </>;
 }
 
 // Each action follows its own catalogue rights: a download decrypts data, so it needs Read secrets as well as
@@ -208,13 +236,14 @@ function SnapshotList({ snapshots, row }: { snapshots: UseQueryResult<{ backups:
 // Configuring the policy needs all three, since its destination and encryption decide where data is exported.
 export interface BackupRights { backup: boolean; configure: boolean; restore: boolean; download: boolean; import: boolean }
 
-export function Backups({ workloadId, busy, rights, support, restoreHeld, verifyHeld, database }: { workloadId: string; busy: boolean; rights: BackupRights; support: WorkerSupport; restoreHeld: string | null; verifyHeld: string | null; database?: DatabaseResource }) {
+export function Backups({ workloadId, workloadName, busy, rights, support, restoreHeld, verifyHeld, database }: { workloadId: string; workloadName: string; busy: boolean; rights: BackupRights; support: WorkerSupport; restoreHeld: string | null; verifyHeld: string | null; database?: DatabaseResource }) {
   const canEdit = rights.configure;
  const [copy, setCopy] = useState<Snapshot | null>(null);
   const [download, setDownload] = useState<Snapshot | null>(null);
   const [importing, setImporting] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
   const [restore, setRestore] = useState<Snapshot | null>(null);
   const online = useOnline();
   const client = useQueryClient();
@@ -223,23 +252,55 @@ export function Backups({ workloadId, busy, rights, support, restoreHeld, verify
   const action = useMutation({ mutationFn: (input: { action: "backup" | "restore" | "drill"; backup_id?: string }) => request("POST", `/api/workloads/${workloadId}/operations`, input), onSuccess: async () => { setRestore(null); await client.invalidateQueries({ queryKey: keys.operations }); } });
   if (policy.isError) return <QueryError what="backup policy" error={policy.error} onRetry={() => void policy.refetch()} />;
   if (!policy.data) return <p className="text-sm text-fg-muted">Loading backup policy…</p>;
-  if (editing) return <PolicyForm workloadId={workloadId} initial={policy.data.backup} support={support} onClose={() => setEditing(false)} database={database} />;
+
   const saved = policy.data.backup;
   const transfersBlocked = support.transfers === false;
+  function reviewRestore(snapshot: Snapshot) {
+    setConfirmation("");
+    action.reset();
+    setRestore(snapshot);
+  }
   const findSnapshot = (id: string) => snapshots.data?.backups.find((item) => item.id === id);
+  const restorable = restore && !snapshots.isError && saved?.repository === restore.repository && findSnapshot(restore.id)?.repository === restore.repository;
   return <div className="space-y-4">
+    {editing && canEdit && <Dialog drawer open title={saved ? "Edit backup policy" : "Configure backups"} onClose={() => setEditing(false)}>
+      <PolicyForm workloadId={workloadId} initial={saved} support={support} onClose={() => setEditing(false)} database={database} />
+    </Dialog>}
     <div className="flex flex-wrap items-center gap-3 empty:hidden">{canEdit && <Button disabled={!online || busy} onClick={() => setEditing(true)}>{saved ? "Edit policy" : "Configure backups"}</Button>}{saved && rights.backup && <Button disabled={!online || busy} pending={action.isPending} onClick={() => action.mutate({ action: "backup" })}>Back up now</Button>}{saved?.database && rights.import && <Button disabled={!online || busy || transfersBlocked} onClick={() => { setInterrupted(false); setImporting(true); }}>Import dump</Button>}</div>
     <PolicySummary saved={saved} canEdit={canEdit} canBackup={rights.backup} canTransfer={rights.download || rights.import} transfersBlocked={transfersBlocked} nodeName={support.nodeName} interrupted={interrupted} />
     {database && <Notice title="Restoring a managed database">In-place restore and rollback are refused, because retained credentials could disagree with current bindings. Use Restore as new resource: the copy is an ordinary service with the backup's configuration and credentials. Inspect it, then move consumers deliberately.</Notice>}
     {action.isError && <Notice tone="error">{errorMessage(action.error)}</Notice>}
     {rights.restore && (restoreHeld ?? verifyHeld) && <p className="text-xs text-fg-muted">{restoreHeld ?? verifyHeld}</p>}
     {copy && <RestoreCopyForm workloadId={workloadId} snapshot={copy} onClose={() => setCopy(null)} />}
-    <SnapshotList snapshots={snapshots} row={(snapshot) => <SnapshotRow key={snapshot.id} snapshot={snapshot} actions={(rights.restore || rights.download) && <SnapshotActions disabled={!online || busy} canRestore={rights.restore} inPlace={!database} canDownload={rights.download} restoreDisabled={action.isPending || saved?.repository !== snapshot.repository} verifyHeld={Boolean(verifyHeld)} restoreHeld={Boolean(restoreHeld)} downloadDisabled={transfersBlocked || !matchesPolicy(saved, snapshot)} onDownload={() => setDownload(snapshot)} onCopy={() => setCopy(snapshot)} onDrill={() => action.mutate({ action: "drill", backup_id: snapshot.id })} onRestore={() => setRestore(snapshot)} />} />} />
+    <SnapshotList snapshots={snapshots} row={(snapshot) => <SnapshotRow key={snapshot.id} snapshot={snapshot} actions={(rights.restore || rights.download) && <SnapshotActions disabled={!online || busy} canRestore={rights.restore} inPlace={!database} canDownload={rights.download} restoreDisabled={action.isPending || saved?.repository !== snapshot.repository} verifyHeld={Boolean(verifyHeld)} restoreHeld={Boolean(restoreHeld)} downloadDisabled={transfersBlocked || !matchesPolicy(saved, snapshot)} onDownload={() => setDownload(snapshot)} onCopy={() => setCopy(snapshot)} onDrill={() => action.mutate({ action: "drill", backup_id: snapshot.id })} onRestore={() => reviewRestore(snapshot)} />} />} />
     {download && <DownloadDialog workloadId={workloadId} snapshot={download} onClose={() => setDownload(null)} />}
-    {importing && saved?.database && <BackupImport workloadId={workloadId} database={saved.database} importedRow={findSnapshot} canRestore={!database && rights.restore && !restoreHeld && !busy && !action.isPending} onRestore={(id) => { const row = findSnapshot(id); setImporting(false); if (row) setRestore(row); }} onClose={(wasInterrupted) => { setImporting(false); setInterrupted(wasInterrupted); }} />}
-    <ConfirmDialog open={restore !== null} title={restore?.database ? `Restore ${backupScopeLabel(restore.database)}?` : "Restore persistent data?"} confirmLabel="Restore data" danger onCancel={() => setRestore(null)} onConfirm={() => { if (restore) action.mutate({ action: "restore", backup_id: restore.id }); }}>
-      {restoreWarning(restore?.database?.engine)}
-    </ConfirmDialog>
+    {importing && saved?.database && <BackupImport workloadId={workloadId} database={saved.database} importedRow={findSnapshot} canRestore={!database && rights.restore && !restoreHeld && !busy && !action.isPending} onRestore={(id) => { const row = findSnapshot(id); setImporting(false); if (row) reviewRestore(row); }} onClose={(wasInterrupted) => { setImporting(false); setInterrupted(wasInterrupted); }} />}
+    {restore && rights.restore && !database && <Dialog drawer open title={restore.database ? `Restore ${backupScopeLabel(restore.database)}?` : "Restore persistent data?"} onClose={() => setRestore(null)} footer={<>
+      <Button disabled={action.isPending} onClick={() => setRestore(null)}>Cancel</Button>
+      <Button variant="danger" pending={action.isPending}
+        disabled={!online || busy || Boolean(restoreHeld) || !restorable || !workloadName || confirmation !== workloadName}
+        onClick={() => action.mutate({ action: "restore", backup_id: restore.id })}>Restore data</Button>
+    </>}>
+      <dl className="divide-y divide-line break-all">
+        <div className="py-3"><dt>Restore in place</dt><dd className="text-fg">{workloadName}</dd></div>
+        <div className="py-3"><dt>Snapshot</dt><dd className="text-fg">{formatAbsolute(restore.created_at)} <code>{restore.id}</code></dd></div>
+        <div className="py-3"><dt>Repository</dt><dd className="text-fg">{restore.repository}</dd></div>
+        <div className="py-3"><dt>Restore verification</dt><dd className="text-fg">
+          {restore.verified_at ? formatAbsolute(restore.verified_at) : "Not verified"}
+        </dd></div>
+      </dl>
+      <Notice tone="warn" title="Current data will be replaced">
+        {restoreWarning(restore.database?.engine)}
+        {restoreHeld && <p>{restoreHeld}</p>}
+      </Notice>
+      <div className="mt-4 space-y-3">
+        {!restorable && <Notice tone="error">This snapshot is unavailable under the current policy. Close and check the snapshot list.</Notice>}
+        {action.isError && <Notice tone="error">{errorMessage(action.error)}</Notice>}
+        <Field id="restore-confirmation" label={`Type ${workloadName} to confirm`}>
+          <input id="restore-confirmation" className={inputClass} value={confirmation} autoComplete="off" disabled={action.isPending} onChange={event => setConfirmation(event.target.value)} />
+        </Field>
+      </div>
+    </Dialog>}
   </div>;
 }
 
@@ -248,14 +309,13 @@ function RestoreCopyForm({ workloadId, snapshot, onClose }: { workloadId: string
  const online = useOnline();
  const client = useQueryClient();
  const copy = useMutation({ mutationFn: () => request<{ id: string; resource_id: string }>("POST", `/api/workloads/${workloadId}/restore-copy`, { name, backup_id: snapshot.id }), onSuccess: async () => { await client.invalidateQueries(); } });
- return <Dialog open title="Restore as a separate resource" onClose={onClose}>
+ return <Dialog drawer open title="Restore as a separate resource" onClose={onClose}>
   <form className="space-y-4" onSubmit={event => { event.preventDefault(); copy.mutate(); }}>
    <Notice>The new resource stays offline on this worker, with fresh storage, an isolated network, and no public routes. It copies the backup release's saved credentials. External read-only mounts, mounted secrets, and privileged configurations require a manual recovery configuration.</Notice>
    {snapshot.database && <p className="text-sm text-fg-muted">{restoreCopyScope(snapshot.database)} Other service volumes start empty.{snapshot.database.engine === "postgresql" && " PostgreSQL ownership and grants are not copied; review access before deploying."}</p>}
    <Field id="restore-copy-name" label="New resource name"><input id="restore-copy-name" className={inputClass} value={name} onChange={event => setName(event.target.value)} required maxLength={120} disabled={copy.isPending || copy.isSuccess} /></Field>
    {copy.isError && <Notice tone="error">{errorMessage(copy.error)}</Notice>}
    {copy.data ? <div className="flex flex-wrap gap-3"><Link to="/operations/$operationId" params={{ operationId: copy.data.id }} onClick={onClose}>View restore progress</Link><Link to="/resources/$resourceId" params={{ resourceId: copy.data.resource_id }} onClick={onClose}>Open new resource</Link></div> : <Button type="submit" disabled={!online} pending={copy.isPending}>Restore separate resource</Button>}
-   <Button disabled={copy.isPending} onClick={onClose}>Close</Button>
   </form>
  </Dialog>;
 }

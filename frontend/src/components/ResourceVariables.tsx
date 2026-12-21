@@ -1,3 +1,4 @@
+import { Dialog } from "../components/ConfirmDialog";
 import { Select } from "./Select";
 import { formText } from "../lib/form-data";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ function bindableSource(item: WorkloadSummary) {
 export function ResourceVariables({ workloadId }: { workloadId: string }) {
  const client = useQueryClient();
  const online = useOnline();
+ const [inspected, setInspected] = useState<Binding | null>(null);
  const [source, setSource] = useState("");
  const resources = useQuery(workloadsQuery);
  const detail = useQuery({ ...workloadQuery(source), enabled: Boolean(source) });
@@ -40,7 +42,15 @@ export function ResourceVariables({ workloadId }: { workloadId: string }) {
   <div className="space-y-4">
    {bindings.isError && <Notice tone="error">{errorMessage(bindings.error)}</Notice>}
    {bindings.data?.length === 0 && <p className="text-sm text-fg-muted">No resource bindings.</p>}
-   <ul className="divide-y divide-line">{bindings.data?.map(binding => <li key={binding.name} className="flex flex-wrap items-center justify-between gap-2 py-2"><div className="min-w-0 text-sm"><code className="break-all">{`{{resource.${binding.name}}}`}</code><p className="text-xs text-fg-muted">{resources.data?.find(item => item.id === binding.source_id)?.name ?? "Restricted resource"} · {binding.source_key}</p></div><Button size="sm" disabled={!online || save.isPending} onClick={() => save.mutate({ method: "DELETE", binding: { name: binding.name } })}>Remove binding</Button></li>)}</ul>
+   <ul className="divide-y divide-line">{bindings.data?.map(binding => <li key={binding.name} className="flex flex-wrap items-center justify-between gap-2 py-2"><div className="min-w-0 text-sm"><button type="button" className="break-all text-left font-mono text-xs underline" onClick={() => setInspected(binding)}>{`{{resource.${binding.name}}}`}</button><p className="text-xs text-fg-muted">{resources.data?.find(item => item.id === binding.source_id)?.name ?? "Restricted resource"} · {binding.source_key}</p></div><Button size="sm" disabled={!online || save.isPending} onClick={() => save.mutate({ method: "DELETE", binding: { name: binding.name } })}>Remove binding</Button></li>)}</ul>
+   <Dialog drawer open={!!inspected} title="Binding details" onClose={() => setInspected(null)}>
+    {inspected && <dl className="divide-y divide-line break-all">
+     <div className="py-3"><dt>Source</dt><dd>{resources.data?.find(item => item.id === inspected.source_id)?.name ?? "Restricted resource"}</dd></div>
+     <div className="py-3"><dt>Variable</dt><dd>{inspected.source_key} · Value hidden</dd></div>
+     <div className="py-3"><dt>Reference</dt><dd className="font-mono">{`{{resource.${inspected.name}}}`}</dd></div>
+    </dl>}
+    <p>Values resolve on deployment. Removing a binding can prevent a deploy while references still use it.</p>
+   </Dialog>
    <form className="space-y-3" onSubmit={submit}>
     <div className="grid gap-3 md:grid-cols-3">
      <Field id="binding-name" label="Binding name"><input className={inputClass} id="binding-name" name="name" required maxLength={128} pattern="[A-Za-z_][A-Za-z0-9_]*" /></Field>

@@ -7,7 +7,11 @@ import { Connections } from "./Connections";
 vi.mock("../api/client", () => ({ request: vi.fn(), errorMessage: (error: Error) => error.message }));
 vi.mock("../lib/session", () => ({ useSession: () => ({ is_admin: true, team_id: "one", teams: [{ id: "one", name: "Team", role: "owner", grants: [] }], permissions: ["view", "read_secrets", "operate", "edit_configuration", "manage_backups", "manage_members"] }) }));
 vi.mock("@tanstack/react-router", () => ({ useBlocker: () => ({ status: "idle" }) }));
-beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); disconnect = vi.fn(); }));
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); disconnect = vi.fn(); });
+});
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 const signed = { id: "n1", name: "Ops hook", notification: { provider: "webhook", url: "", enabled: true, success: false, failure: false, health: false, events: ["backup.failed"], signing_secret_set: true } };

@@ -8,7 +8,7 @@ import { authConfigQuery, sessionQuery } from "../api/queries";
 import { AuthFrame } from "../components/AuthFrame";
 import { Button, Field, Notice } from "../components/ui";
 import { forgetFragmentToken, fragmentToken } from "../lib/fragment";
-import { passwordError } from "../lib/password";
+import { passwordError, passwordHint } from "../lib/password";
 import { roleLabel, teamRoleLabels } from "../lib/permissions";
 import { buttonClass, describedBy, inputClass } from "../lib/styles";
 import { GitHubButton } from "./login";
@@ -35,12 +35,13 @@ function MissingToken({ title, what }: { title: string; what: string }) {
 }
 
 function PasswordFields({ id, password, confirmation, onPassword, onConfirmation, error }: { id: string; password: string; confirmation: string; onPassword: (value: string) => void; onConfirmation: (value: string) => void; error?: string }) {
+  const problem = confirmation || error ? passwordError(password, confirmation) ?? undefined : undefined;
   return (
     <>
-      <Field id={`${id}-password`} label="Password" hint="16 to 72 bytes.">
+      <Field id={`${id}-password`} label="Password" hint={passwordHint(password)}>
         <input id={`${id}-password`} className={inputClass} type="password" autoComplete="new-password" required value={password} onChange={(event) => onPassword(event.target.value)} aria-describedby={`${id}-password-hint`} />
       </Field>
-      <Field id={`${id}-confirm`} label="Confirm password" error={error}>
+      <Field id={`${id}-confirm`} label="Confirm password" error={problem}>
         <input
           id={`${id}-confirm`}
           className={inputClass}
@@ -49,10 +50,11 @@ function PasswordFields({ id, password, confirmation, onPassword, onConfirmation
           required
           value={confirmation}
           onChange={(event) => onConfirmation(event.target.value)}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy(`${id}-confirm`, error)}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={describedBy(`${id}-confirm`, problem)}
         />
       </Field>
+      {confirmation && !problem && <p role="status" className="text-xs text-ok">Passwords match</p>}
     </>
   );
 }
@@ -150,6 +152,7 @@ export function VerifyEmailPage() {
           <Button variant="primary" className="w-full" pending={verify.isPending} onClick={() => verify.mutate(token, { onSuccess: forgetFragmentToken })}>
             Verify email address
           </Button>
+          <p className="text-xs text-fg-muted">Cove removed the verification code from the address bar. Reopen the email link if you need to start again.</p>
         </div>
       )}
     </AuthFrame>
@@ -161,7 +164,7 @@ export function ForgotPasswordPage() {
   const config = useQuery(authConfigQuery);
   const [email, setEmail] = useState("");
   return (
-    <AuthFrame title="Reset your password">
+    <AuthFrame title={forgot.isSuccess ? "Check your email" : "Reset your password"}>
       {forgot.isSuccess ? (
         <div className="space-y-4">
           <p className="text-[13px] text-fg-muted">If an account uses this address, a reset link has been sent. It expires after a short time.</p>
@@ -329,11 +332,11 @@ export function InvitationPage() {
   const details = useInvitationDetails();
   if (!token) return <MissingToken title="Team invitation" what="invitation" />;
   return (
-    <AuthFrame title="Team invitation">
+    <AuthFrame title="Team invitation" wide={Boolean(details.data)}>
       {details.data ? (
-        <div className="space-y-4">
+        <div className="grid gap-5 sm:grid-cols-2 sm:gap-7">
           <InvitationSummary invitation={details.data} />
-          <AcceptInvitation token={token} invitation={details.data} />
+          <div className="min-w-0 border-t border-line pt-5 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6"><AcceptInvitation token={token} invitation={details.data} /></div>
         </div>
       ) : (
         <div className="space-y-4">

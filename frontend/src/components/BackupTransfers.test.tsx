@@ -43,7 +43,7 @@ function mockApi(backups: () => object[], saved: object | null = policy) {
 const allRights: BackupRights = { backup: true, configure: true, restore: true, download: true, import: true };
 
 function renderBackups(support: WorkerSupport = upgraded, rights: BackupRights = allRights) {
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Backups workloadId="w1" busy={false} rights={rights} support={support} restoreHeld={null} verifyHeld={null} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Backups workloadName="billing" workloadId="w1" busy={false} rights={rights} support={support} restoreHeld={null} verifyHeld={null} /></QueryClientProvider>);
 }
 
 it("warns about plaintext scope and downloads through a plain same-origin link with the team context", async () => {
@@ -116,6 +116,7 @@ it("uploads the file, reports the verified backup, and restores only through the
   fireEvent.click(await within(dialog).findByRole("button", { name: "Restore this backup…" }));
   expect(screen.getByText("Restore Redis complete instance?")).toBeInTheDocument();
   expect(request).not.toHaveBeenCalledWith("POST", "/api/workloads/w1/operations", expect.anything());
+  fireEvent.change(screen.getByLabelText("Type billing to confirm"), { target: { value: "billing" } });
   fireEvent.click(screen.getByRole("button", { name: "Restore data" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/workloads/w1/operations", { action: "restore", backup_id: "snap-new" }));
 });

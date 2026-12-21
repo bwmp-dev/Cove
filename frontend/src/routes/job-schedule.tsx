@@ -1,3 +1,5 @@
+import { upcomingTicks } from "../lib/job-schedule";
+import { UnsavedChangesGuard } from "../components/SaveBar";
 import { formText } from "../lib/form-data";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -7,7 +9,7 @@ import { errorMessage, isStatus, request } from "../api/client";
 import { useQueueOperation } from "../api/mutations";
 import { useEnvironmentHold } from "../components/EnvironmentSuspension";
 import { holdReason } from "../lib/suspension";
-import { nodesQuery, workloadOperationsQuery } from "../api/queries";
+import { jobScheduleQuery, nodesQuery, workloadOperationsQuery } from "../api/queries";
 import type { JobOverlapPolicy, JobSchedule as Schedule, JobScheduleInput, Node, Operation, Workload } from "../api/types";
 import { useCapacityGate } from "../components/CapacityCheck";
 import { DeployDialog } from "../components/DeployReview";
@@ -135,11 +137,21 @@ function saveStatus(editable: boolean, canOperate: boolean, online: boolean) {
   return null;
 }
 
-function ScheduleForm({ resource, schedule, supported, save }: { resource: Workload; schedule: Schedule; supported: boolean; save: ReturnType<typeof useSaveSchedule> }) {
+function ScheduleForm({ resource, schedule, supported, save, asOf }: { asOf: number; resource: Workload; schedule: Schedule; supported: boolean; save: ReturnType<typeof useSaveSchedule> }) {
   const online = useOnline();
   const editable = can(resource.permissions, "edit");
   const canOperate = can(resource.permissions, "operate");
   const advancedEditable = editable && supported;
+  const [cron, setCron] = useState(schedule.cron);
+  const [timezone, setTimezone] = useState(schedule.timezone);
+  const [dirty, setDirty] = useState(false);
+  const ticks = timezone.trim() === "UTC" ? upcomingTicks(cron, asOf) : [];
+  const disabled = !editable || save.isPending;
+  function change(value: string) {
+    setDirty(true);
+    setCron(value);
+    save.reset();
+  }
   const [errors, setErrors] = useState<FormErrors>({});
   const statusId = useId();
 
@@ -160,19 +172,42 @@ function ScheduleForm({ resource, schedule, supported, save }: { resource: Workl
     }
     setErrors(next);
     if (next.cron || next.timezone || next.timeout) return;
-    save.mutate(input);
+    save.mutate(input, { onSuccess: () => setDirty(false) });
   }
 
   const status = saveStatus(editable, canOperate, online);
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-4">
+    <form onSubmit={submit} onChange={() => setDirty(true)} onReset={() => {
+      setCron(schedule.cron);
+      setTimezone(schedule.timezone);
+      setDirty(false);
+      setErrors({});
+      save.reset();
+    }} noValidate className="space-y-4">
+      <UnsavedChangesGuard dirty={dirty} />
+      <div className="flex flex-wrap gap-2">
+        {presets.map(([label, expression]) => (
+          <Button
+            key={label}
+            disabled={disabled}
+            size="sm"
+            aria-pressed={cron === expression}
+            variant={cron === expression ? "primary" : "secondary"}
+            onClick={() => change(expression)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      <ScheduleTime cron={cron} disabled={disabled} change={change} />
+
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="job-cron" label="Cron expression" error={errors.cron} hint="Five numeric fields: minute hour day month weekday (Sunday = 0). Supports *, lists, ranges, and steps. Example: 0 3 * * * runs at 03:00 in the schedule's time zone. Leave empty to disable. Saving a schedule makes your account its owner.">
-          <input id="job-cron" name="cron" defaultValue={schedule.cron} className={`${inputClass} font-mono`} maxLength={256} spellCheck={false} autoComplete="off" aria-invalid={errors.cron ? true : undefined} aria-describedby={describedBy("job-cron", errors.cron)} disabled={!editable} />
+          <input id="job-cron" name="cron" value={cron} onChange={event => change(event.target.value)} className={`${inputClass} font-mono`} maxLength={256} spellCheck={false} autoComplete="off" aria-invalid={errors.cron ? true : undefined} aria-describedby={describedBy("job-cron", errors.cron)} disabled={!editable} />
         </Field>
         <Field id="job-timezone" label="Time zone" error={errors.timezone} hint="IANA time zone name, such as America/Los_Angeles. Jobs use UTC unless you change it. A local time skipped by a daylight saving change does not run, and a repeated one can run twice.">
-          <input id="job-timezone" name="timezone" defaultValue={schedule.timezone} className={`${inputClass} font-mono`} maxLength={128} spellCheck={false} autoComplete="off" aria-invalid={errors.timezone ? true : undefined} aria-describedby={describedBy("job-timezone", errors.timezone)} disabled={!editable} />
+          <input id="job-timezone" name="timezone" value={timezone} onChange={event => setTimezone(event.target.value)} className={`${inputClass} font-mono`} maxLength={128} spellCheck={false} autoComplete="off" aria-invalid={errors.timezone ? true : undefined} aria-describedby={describedBy("job-timezone", errors.timezone)} disabled={!editable} />
         </Field>
         <Field id="job-overlap" label="When a run overlaps" hint="Applies to scheduled ticks. Run now and deploys are rejected while another operation is active.">
           <Select id="job-overlap" name="overlap_policy" defaultValue={schedule.overlap_policy} aria-describedby="job-overlap-hint job-overlap-options" disabled={!advancedEditable}>
@@ -200,6 +235,19 @@ function ScheduleForm({ resource, schedule, supported, save }: { resource: Workl
           />
         </Field>
       </div>
+      {ticks.length > 0 && (
+        <div>
+          <h3 className="text-[13px] font-semibold">Next scheduled times (UTC)</h3>
+          <ol className="divide-y divide-line text-xs text-fg-muted">
+            {ticks.map((tick) => (
+              <li className="py-2" key={tick.toISOString()}>
+                <time dateTime={tick.toISOString()}>{tick.toUTCString()}</time>
+              </li>
+            ))}
+          </ol>
+          <p className="text-xs text-fg-muted">Estimated from the expression above. Stopped jobs skip scheduled runs.</p>
+        </div>
+      )}
       <dl id="job-overlap-options" className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[6rem_minmax(0,1fr)]">
         {(Object.keys(overlapPolicies) as JobOverlapPolicy[]).map((policy) => (
           <div key={policy} className="contents">
@@ -223,9 +271,12 @@ function ScheduleForm({ resource, schedule, supported, save }: { resource: Workl
           </p>
         )}
         {editable && (
+          <>
+          {dirty && <Button type="reset" disabled={save.isPending}>Discard changes</Button>}
           <Button type="submit" variant="primary" pending={save.isPending} disabled={!online} aria-describedby={status ? statusId : undefined}>
             Save schedule
           </Button>
+          </>
         )}
       </div>
     </form>
@@ -380,11 +431,7 @@ function RunNow({ resource, schedule, node, nodes, supported }: { resource: Work
 
 export function JobSchedule() {
   const resource = useResource();
-  const schedule = useQuery({
-    queryKey: ["job-schedule", resource.id],
-    queryFn: ({ signal }) => request<Schedule>("GET", `/api/workloads/${resource.id}/schedule`, undefined, signal),
-    refetchInterval: 30_000,
-  });
+  const schedule = useQuery(jobScheduleQuery(resource.id));
   const { nodes, node, supported } = useJobRuns(resource);
   // Kept outside the form, which remounts with the saved values after a successful save.
   const save = useSaveSchedule(resource.id);
@@ -409,12 +456,60 @@ export function JobSchedule() {
               {data && editable && node && !supported && <UpgradeNotice node={node} schedule={data} save={save} canOperate={canOperate} />}
               {data?.ownership_required && <OwnershipRequired editable={editable} canOperate={canOperate} />}
               {data?.pending_since && <PendingRun since={data.pending_since} />}
-              {data && <ScheduleForm key={formKey} resource={resource} schedule={data} supported={supported} save={save} />}
+              {data && <ScheduleForm asOf={schedule.dataUpdatedAt} key={formKey} resource={resource} schedule={data} supported={supported} save={save} />}
             </>
           )}
         </div>
       </Section>
       {isJob && <RunNow resource={resource} schedule={data} node={node} nodes={loadState(nodes)} supported={supported} />}
     </>
+  );
+}
+
+const presets = [
+  ["Off", ""],
+  ["Every hour", "0 * * * *"],
+  ["Every day", "0 3 * * *"],
+  ["Every week", "0 3 * * 1"],
+] as const;
+
+function ScheduleTime({ cron, disabled, change }: { cron: string; disabled: boolean; change: (value: string) => void }) {
+  const match = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6]|\*)$/.exec(cron);
+  if (!match) return null;
+  const [, minute = "", hour = "", weekday = "*"] = match;
+  if (Number(minute) > 59 || Number(hour) > 23) return null;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field id="schedule-at" label="At (schedule time)">
+        <input
+          id="schedule-at"
+          className={inputClass}
+          type="time"
+          disabled={disabled}
+          value={`${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`}
+          onChange={(event) => {
+            if (!event.target.value) return;
+            const [h, m] = event.target.value.split(":");
+            change(`${Number(m)} ${Number(h)} * * ${weekday}`);
+          }}
+        />
+      </Field>
+      <Field id="schedule-day" label="Day">
+        <Select
+          id="schedule-day"
+          className={inputClass}
+          disabled={disabled}
+          value={weekday}
+          onChange={(event) => change(`${minute} ${hour} * * ${event.target.value}`)}
+        >
+          <option value="*">Every day</option>
+          {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, index) => (
+            <option key={day} value={index}>
+              {day}
+            </option>
+          ))}
+        </Select>
+      </Field>
+    </div>
   );
 }

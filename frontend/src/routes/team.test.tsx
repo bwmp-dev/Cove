@@ -79,3 +79,15 @@ it("lets an instance administrator recover a team they do not own", async () => 
   renderMembers({ ...owned, role: "admin" });
   expect(await screen.findAllByRole("button", { name: /Make local owner/ })).toHaveLength(2);
 });
+
+it("filters members by name, email or role without changing ownership rules", async () => {
+  serve();
+  renderMembers(owned);
+  const search = await screen.findByRole("searchbox", { name: "Search members" });
+  fireEvent.change(search, { target: { value: " OWNER " } });
+  expect(screen.getByText("Last owner, cannot be removed")).toBeInTheDocument();
+  expect(screen.queryByText("bob@example.com")).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: "bob@" } });
+  expect(screen.getByText("bob@example.com", { selector: "p" })).toBeInTheDocument();
+  expect(screen.queryByText("ada@example.com")).not.toBeInTheDocument();
+});

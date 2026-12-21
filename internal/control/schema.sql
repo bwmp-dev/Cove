@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS operations (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS operations_workload_latest ON operations(workload_id,created_at DESC,id DESC) INCLUDE (action,state);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_operation_per_workload ON operations(workload_id) WHERE state IN ('queued','running');
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS administrators (

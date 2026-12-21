@@ -105,7 +105,11 @@ export function useUpdateRoutes(workloadId: string, routes: () => Route[]) {
   return useMutation({
     ...transient,
     mutationFn: () => request<RoutesUpdate>("PUT", `/api/workloads/${encodeURIComponent(workloadId)}/routes`, { routes: routes() }),
-    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: keys.operations }), client.invalidateQueries({ queryKey: keys.workload(workloadId) })]),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.operations }),
+      client.invalidateQueries({ queryKey: keys.workload(workloadId) }),
+      client.invalidateQueries({ queryKey: keys.workloads, exact: true }),
+    ]),
   });
 }
 
@@ -114,7 +118,11 @@ export function useQueueOperation(workloadId: string) {
   return useMutation({
     mutationFn: ({ reason = "", ...input }: OperationRequest) =>
       request<QueuedOperation>("POST", `/api/workloads/${encodeURIComponent(workloadId)}/operations`, acceptsReason(input.action) ? withReason(input, reason) : input),
-    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: keys.operations }), client.invalidateQueries({ queryKey: keys.workload(workloadId) })]),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.operations }),
+      client.invalidateQueries({ queryKey: keys.workload(workloadId) }),
+      client.invalidateQueries({ queryKey: keys.workloads, exact: true }),
+    ]),
   });
 }
 
@@ -159,7 +167,11 @@ export function useRollback(workloadId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ release, reason = "" }: { release: string; reason?: string }) => request<QueuedOperation>("POST", `/api/workloads/${encodeURIComponent(workloadId)}/operations`, withReason({ action: "rollback", release }, reason)),
-    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: keys.operations }), client.invalidateQueries({ queryKey: keys.workload(workloadId) })]),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.operations }),
+      client.invalidateQueries({ queryKey: keys.workload(workloadId) }),
+      client.invalidateQueries({ queryKey: keys.workloads, exact: true }),
+    ]),
   });
 }
 

@@ -191,7 +191,10 @@ test("registry webhooks: a real local Distribution push queues an approved pull 
   await expect(credentials).toBeEnabled({ timeout: 30_000 });
   await credentials.click();
   await page.getByRole("option", { name: "Fixture local registry", exact: true }).click();
-  await page.getByRole("button", { name: "Save registry", exact: true }).click();
+  await page.getByRole("button", { name: "Review change", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Review registry change" });
+  await expect(review).toContainText("Fixture local registry");
+  await review.getByRole("button", { name: "Save registry", exact: true }).click();
   await expect(page.getByText("Registry saved.")).toBeVisible();
 
   const section = page.getByRole("region", { name: "Registry webhook", exact: true });

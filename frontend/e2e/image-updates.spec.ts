@@ -21,7 +21,7 @@ const specLabel = `${specKey}=1`;
 
 // What this spec created on the Docker host. Every item also carries the fixture label, so the harness removes it
 // even if this cleanup does not run.
-const owned = { fixture: "", registry: "", seed: "", images: [] as string[], directory: "" };
+const owned = { fixture: "", registry: "", relay: "", seed: "", images: [] as string[], directory: "" };
 
 function ownedBySpec(kind: "container" | "image", name: string) {
   try {
@@ -42,11 +42,11 @@ test.afterEach(() => {
     }
   };
   attempt(cleanupBrowserResources);
-  for (const name of [owned.registry, owned.seed]) if (name && ownedBySpec("container", name)) attempt(() => docker("rm", "-f", "-v", name));
+  for (const name of [owned.relay, owned.registry, owned.seed]) if (name && ownedBySpec("container", name)) attempt(() => docker("rm", "-f", "-v", name));
   // Tags and pulled digests are removed without force, newest first, and only while they still carry both labels.
   for (const image of [...owned.images].reverse()) if (ownedBySpec("image", image)) attempt(() => docker("image", "rm", image));
   if (owned.directory) attempt(() => rmSync(owned.directory, { recursive: true, force: true }));
-  Object.assign(owned, { fixture: "", registry: "", seed: "", images: [], directory: "" });
+  Object.assign(owned, { fixture: "", registry: "", relay: "", seed: "", images: [], directory: "" });
   // A failing test keeps its own error; cleanup problems are only raised on their own.
   if (problems.length > 0 && testInfo.status === testInfo.expectedStatus) throw new Error(`Cleanup failed: ${problems.join("; ")}`);
 });
@@ -168,9 +168,17 @@ test("image updates: a notify policy finds an in-range tag and an approved autom
     "--tmpfs", "/var/lib/registry:size=128m", "--tmpfs", "/tmp:size=16m",
     registryImage,
   );
+  // Docker pulls through the published host port, but the worker lists tags in its own network namespace.
+  owned.relay = `${owned.registry}-relay`;
+  docker(
+    "run", "-d", "--pull", "never", "--name", owned.relay,
+    "--label", `cove.browser-fixture=${owner}`, "--label", specLabel,
+    "--network", `container:${owner}-worker`, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+    "busybox:1.37", "nc", "-lk", "-s", "127.0.0.1", "-p", String(port), "-e", "nc", owned.registry, "5000",
+  );
   await expect.poll(() => {
     try {
-      return docker("exec", owned.registry, "wget", "-qO-", "http://127.0.0.1:5000/v2/");
+      return docker("exec", owned.relay, "wget", "-qO-", `http://${server}/v2/`);
     } catch {
       return "starting";
     }

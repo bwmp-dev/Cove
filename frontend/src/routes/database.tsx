@@ -77,6 +77,13 @@ function DatabasePanels({ workload }: { workload: Workload }) {
           <SettingsStatus details={data} />
         </div>
       )}
+      <nav aria-label="Database sections" className="flex flex-wrap gap-4 border-b border-line py-3 text-[13px]">
+        <a href="#database-connection" className="hover:underline">Connection</a>
+        <a href="#database-bindings" className="hover:underline">Bound resources</a>
+        <a href="#database-settings" className="hover:underline">Access settings</a>
+        <a href="#database-maintenance" className="hover:underline">Maintenance</a>
+      </nav>
+      <div id="database-connection" className="min-w-0 scroll-mt-16">
       <Section title="Connection" description="Generated when the database was created. Applications reach it only through a private connection." flush>
         <div className="divide-y divide-line">
           <Subsection title="Details">
@@ -122,9 +129,16 @@ function DatabasePanels({ workload }: { workload: Workload }) {
           )}
         </div>
       </Section>
-      <Dependents details={data} />
-      <DatabaseSettings workload={workload} details={data} editor={editor} />
-      <Maintenance workload={workload} details={data} editor={editor} />
+      </div>
+      <div id="database-bindings" className="min-w-0 scroll-mt-16">
+        <Dependents details={data} />
+      </div>
+      <div id="database-settings" className="min-w-0 scroll-mt-16">
+        <DatabaseSettings workload={workload} details={data} editor={editor} />
+      </div>
+      <div id="database-maintenance" className="min-w-0 scroll-mt-16">
+        <Maintenance workload={workload} details={data} editor={editor} />
+      </div>
     </>
   );
 }
@@ -474,7 +488,7 @@ function RetryCopyDialog({ workload: liveWorkload, task: liveTask, retry, onClos
   }
 
   return (
-    <Dialog open title="Retry the upgrade copy?" onClose={onClose}>
+    <Dialog drawer open title="Retry the upgrade copy?" onClose={onClose}>
       {retry.isSuccess ? (
         <div className="mt-3 space-y-4">
           <Notice tone="success" title="Retry queued">
@@ -484,9 +498,6 @@ function RetryCopyDialog({ workload: liveWorkload, task: liveTask, retry, onClos
             <Link to="/operations/$operationId" params={{ operationId: task.id }} className={buttonClass("primary")} onClick={onClose}>
               View operation
             </Link>
-            <Button variant="ghost" onClick={onClose}>
-              Close
-            </Button>
           </div>
         </div>
       ) : (
@@ -526,7 +537,7 @@ function MaintenanceDialog({ request: liveRequest, workload: liveWorkload, detai
   const details = useReviewed(liveDetails);
   const start = useStartMaintenance(workload.id);
   return (
-    <Dialog open title={dialogTitle(request, details.database.engine)} onClose={onClose}>
+    <Dialog drawer open title={dialogTitle(request, details.database.engine)} onClose={onClose}>
       {start.data ? <MaintenanceQueued operationId={start.data.id} onClose={onClose} /> : <MaintenanceForm request={request} workload={workload} details={details} start={start} onClose={onClose} />}
     </Dialog>
   );
@@ -542,9 +553,6 @@ function MaintenanceQueued({ operationId, onClose }: { operationId: string; onCl
         <Link to="/operations/$operationId" params={{ operationId }} className={buttonClass("primary")} onClick={onClose}>
           View operation
         </Link>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
       </div>
     </div>
   );

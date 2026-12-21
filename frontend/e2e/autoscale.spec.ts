@@ -37,7 +37,7 @@ const compose = [
   "services:",
   "  app:",
   "    image: busybox:1.37",
-  "    pull_policy: never",
+  "    pull_policy: missing",
   "    init: true",
   "    restart: unless-stopped",
   "    command: [sh, -c, 'mkdir -p /www && echo cpu-fixture > /www/index.html && httpd -p 8080 -h /www && while :; do :; done']",

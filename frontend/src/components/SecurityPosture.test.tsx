@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { request } from "../api/client";
 import { SecurityPosture } from "./SecurityPosture";
@@ -24,5 +24,8 @@ it("lists checks that need review first with their remediation", async () => {
   expect(items[0]).toHaveTextContent("Review");
   expect(items[1]).toHaveTextContent("Passed");
   expect(items[1]).not.toHaveTextContent("Use HTTPS.");
+  fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.queryByText("The public URL uses HTTPS.")).not.toBeInTheDocument();
   expect(screen.getByText(/1 of 2 checks passed/)).toBeInTheDocument();
 });

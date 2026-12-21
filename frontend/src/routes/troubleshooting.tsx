@@ -1,3 +1,4 @@
+import { ViewSwitcher } from "../components/ViewSwitcher";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -7,7 +8,7 @@ import { AlertObservations } from "../components/AlertObservations";
 import { ContainerLogs } from "../components/Runtime";
 import { LogViewer } from "../components/LogViewer";
 import { RuntimeDrift } from "../components/RuntimeDrift";
-import { Button, Notice, Section } from "../components/ui";
+import { Notice, Section } from "../components/ui";
 import { containerStatus } from "../lib/containers";
 import { actionLabels, isActive, stateLabels, workloadKind } from "../lib/operations";
 import { useResource } from "./workload-detail";
@@ -20,7 +21,7 @@ export function Troubleshooting() {
  const latest = operations.isError ? undefined : operations.data?.find(item => item.workload_id === resource.id);
  const runtime = useQuery(workloadRuntimeQuery(resource.id, Boolean(latest && isActive(latest.state))));
  const backups = useQuery({ queryKey: ["backups", resource.id], queryFn: ({ signal }) => request<{ backups: { id: string; created_at: string; verified_at?: string }[] }>("GET", `/api/workloads/${resource.id}/backups`, undefined, signal) });
- const [logs, setLogs] = useState(false);
+ const [logs, setLogs] = useState<"operation" | "containers">("operation");
  const node = nodes.isError ? undefined : nodes.data?.find(item => item.id === resource.node_id);
  const latestBackup = backups.isError ? undefined : backups.data?.backups.toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
  return <div className="space-y-5">
@@ -36,7 +37,16 @@ export function Troubleshooting() {
   </Section>
   {workloadKind(resource.kind) === "service" && <RuntimeDrift workloadId={resource.id} />}
   {resource.kind !== "job" && <AlertObservations workload={resource} node={node} />}
-  <Button onClick={() => setLogs(!logs)}>{logs ? "Hide diagnostic logs" : "Show diagnostic logs"}</Button>
-  {logs && <><Section title="Current container logs"><ContainerLogs workloadId={resource.id} /></Section>{latest && <Section title="Latest operation logs"><LogViewer operationId={latest.id} active={isActive(latest.state)} /></Section>}</>}
+  <Section title="Diagnostic logs">
+   <ViewSwitcher label="Diagnostic output" value={logs} onChange={setLogs} options={[
+    { value: "operation", label: "Latest operation" },
+    { value: "containers", label: "Container logs" },
+   ]} />
+   <div className="min-w-0 pt-3">
+    {logs === "containers" ? <ContainerLogs workloadId={resource.id} /> :
+     latest ? <LogViewer operationId={latest.id} active={isActive(latest.state)} /> :
+     <p className="text-xs text-fg-muted">{operations.isPending ? "Looking up the latest operation..." : operations.isError ? "Operation unavailable." : "No operation recorded."}</p>}
+   </div>
+  </Section>
  </div>;
 }

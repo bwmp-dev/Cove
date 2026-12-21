@@ -1,4 +1,4 @@
-import { parseBasePath } from "./base-path";
+import { parseBasePath } from "./base-path.ts";
 
 export interface DevPublicURL {
   origin: string;

@@ -7,10 +7,11 @@ import { NodeCleanup } from "../components/NodeCleanup";
 import { NodeMounts } from "../components/NodeMounts";
 import { getRouteApi, Link, useLocation } from "@tanstack/react-router";
 import { KeyRound, Network, Pencil, RefreshCw, Server } from "lucide-react";
+import { ViewSwitcher } from "../components/ViewSwitcher";
 import { useState } from "react";
 import { errorMessage } from "../api/client";
 import { useRenewEnrollment, useUpdateNode, useVerifyNode } from "../api/mutations";
-import { nodesQuery, workloadsQuery } from "../api/queries";
+import { nodesQuery } from "../api/queries";
 import type { Node, NodeState } from "../api/types";
 import { EnrollmentPanel } from "../components/EnrollmentPanel";
 import { NodeLinks } from "../components/NodeLinks";
@@ -25,13 +26,11 @@ import { NodeSSH } from "../components/NodeSSH";
 import { HostSecurityUpdates } from "../components/HostSecurityUpdates";
 import { NodeFirewall } from "../components/NodeFirewall";
 import { NodeGPUs } from "../components/GPUs";
-import { Breadcrumbs, Button, DefinitionList, EmptyState, LoadingRows, Meter, MeterGroup, Notice, PageHeader, QueryError, Section, SectionGrid } from "../components/ui";
-import { projectsQuery } from "../api/projects";
-import { findPlacement } from "../lib/hierarchy";
-import { buttonClass, listLinkClass } from "../lib/styles";
+import { Breadcrumbs, Button, DefinitionList, EmptyState, LoadingRows, Notice, PageHeader, QueryError, Section } from "../components/ui";
+import { NodeResources, NodeUsage } from "../components/NodeContext";
+import { buttonClass } from "../lib/styles";
 import { useSession } from "../lib/session";
 import { SharedNodeWarning } from "../components/Access";
-import { useNow } from "../lib/hooks";
 import { canVerify, nodeAddress } from "../lib/nodes";
 
 const route = getRouteApi("/app/nodes/$nodeId");
@@ -56,37 +55,8 @@ function Capabilities({ node }: { node: Node }) {
   );
 }
 
-function NodeResources({ nodeId }: { nodeId: string }) {
-  const workloads = useQuery(workloadsQuery);
-  const projects = useQuery(projectsQuery);
-  if (workloads.isPending) return <p className="px-4 py-3 text-[13px] text-fg-muted">Loading resources</p>;
-  if (workloads.isError) {
-    return (
-      <div className="p-3">
-        <QueryError what="resources" error={workloads.error} onRetry={() => void workloads.refetch()} retrying={workloads.isFetching} />
-      </div>
-    );
-  }
-  const placed = workloads.data.filter((workload) => workload.node_id === nodeId);
-  if (placed.length === 0) return <p className="px-4 py-3 text-[13px] text-fg-muted">No resources run on this node.</p>;
-  return (
-    <ul className="divide-y divide-line">
-      {placed.map((workload) => {
-        const placement = findPlacement(projects.data, workload.environment_id, workload.project_id);
-        return (
-          <li key={workload.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 px-4 py-2.5 text-[13px]">
-            <Link to="/resources/$resourceId" params={{ resourceId: workload.id }} className={listLinkClass}>
-              {workload.name}
-            </Link>
-            <span className="text-xs text-fg-muted">{placement ? `${placement.project.name} / ${placement.environment?.name ?? "Project resources"}` : "Project unavailable"}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 function NodeDetail({ node }: { node: Node }) {
+
   const verify = useVerifyNode();
   const update = useUpdateNode(node.id);
   const renew = useRenewEnrollment(node.id);
@@ -95,6 +65,7 @@ function NodeDetail({ node }: { node: Node }) {
   const ssh = node.mode === "ssh";
   const admin = useSession()?.is_admin ?? false;
   const hash = useLocation({ select: (location) => location.hash });
+  const [view, setView] = useState(admin && reviewFromHash(hash) ? "Manage" : "Overview");
   const info = nodeStates[node.state];
 
   return (
@@ -130,6 +101,7 @@ function NodeDetail({ node }: { node: Node }) {
                 New setup command
               </Button>
             )}
+            {node.state === "ready" && node.capabilities?.terminal && <Link className={buttonClass("secondary")} to="/terminal" hash={node.id}>Open terminal</Link>}
             {canVerify(node) && (
               <Button variant="primary" pending={verify.isPending} onClick={() => verify.mutate(node.id)}>
                 {!verify.isPending && <RefreshCw aria-hidden className="size-3.5" />}
@@ -169,8 +141,7 @@ function NodeDetail({ node }: { node: Node }) {
         <EnrollmentPanel enrollment={renew.data} nodeId={node.id} initialState={renewedFrom} onClose={() => renew.reset()} />
       )}
 
-      <SectionGrid>
-        <div className="space-y-5">
+
         {editing && (
           <Section title="SSH details" description="Changing the address keeps the pinned host key. The node must be verified again.">
             <NodeForm
@@ -201,6 +172,11 @@ function NodeDetail({ node }: { node: Node }) {
           </Section>
         )}
 
+      <div className="px-4 pt-3 sm:px-6">
+        <ViewSwitcher label="Node details" value={view} onChange={setView}
+          options={(admin ? ["Overview", "Resources", "Connection", "Manage"] : ["Overview", "Resources"]).map(label => ({ label, value: label }))} />
+      </div>
+      {view === "Overview" && <>
         <Section title="Status">
           <p className="text-[13px] text-fg-muted">{info?.description}</p>
           <p className="mt-2 text-xs text-fg-subtle">
@@ -225,10 +201,15 @@ function NodeDetail({ node }: { node: Node }) {
           <Capabilities node={node} />
         </Section>
         <BuildCacheSection node={node} />
+      {admin && (
+        <Section title="Usage history" description="Host usage recorded by Cove from this node's worker." flush>
+          <NodeMetricHistory nodeId={node.id} />
+        </Section>
+      )}
 
-        </div>
-        <div className="space-y-5">
-        {admin && <SharedNodeWarning />}
+      </>}
+      {view === "Connection" && admin && <>
+        <div className="px-4 pt-5 sm:px-6"><SharedNodeWarning /></div>
 
         {admin && <Section title="Connection">
           {node.enrollment_expires_at && <p className="mb-3 text-xs text-fg-muted"><ExpiryTime subject="Setup command" value={node.enrollment_expires_at} />. Generate a new command if it has expired.</p>}
@@ -254,35 +235,27 @@ function NodeDetail({ node }: { node: Node }) {
 
         {admin && <NodeLinks nodeId={node.id} />}
 
-        {admin && (
+      </>}
+      {view === "Resources" && <Section title="Resources on this node" flush>
+        <NodeResources nodeId={node.id} />
+      </Section>}
+      {view === "Manage" && admin && <>
           <Section title="Proxy configuration" description="Custom Traefik routers, middlewares, services and TLS settings alongside Cove's generated routes. Changes are validated before activation and apply to every team on this node.">
             <Link to="/nodes/$nodeId/proxy" params={{ nodeId: node.id }} className={buttonClass("secondary")}>
               <Network aria-hidden className="size-3.5" />
               Manage proxy configuration
             </Link>
           </Section>
-        )}
 
-        <Section title="Resources on this node" flush>
-          <NodeResources nodeId={node.id} />
+        {node.capabilities?.scheduled_cleanup ? <NodeCleanup node={node} /> : <CleanupPreview nodeId={node.id} />}
+        <ComposeAdoption node={node} initialReview={reviewFromHash(hash)} />
+        <NodeMounts node={node} />
+        <NodeFirewall node={node} />
+        <NodeGPUs node={node} />
+        <Section title="Danger zone" tone="danger">
+          <DeleteResource kind="node" id={node.id} />
         </Section>
-        {admin && (node.capabilities?.scheduled_cleanup ? <NodeCleanup node={node} /> : <CleanupPreview nodeId={node.id} />)}
-        {admin && (
-          <Section title="Danger zone" tone="danger">
-            <DeleteResource kind="node" id={node.id} />
-          </Section>
-        )}
-        </div>
-      </SectionGrid>
-      {admin && <ComposeAdoption node={node} initialReview={reviewFromHash(hash)} />}
-      {admin && <NodeMounts node={node} />}
-      {admin && <NodeFirewall node={node} />}
-      {admin && <NodeGPUs node={node} />}
-      {admin && (
-        <Section title="Usage history" description="Host usage recorded by Cove from this node's worker." flush>
-          <NodeMetricHistory nodeId={node.id} />
-        </Section>
-      )}
+      </>}
     </>
   );
 }
@@ -309,24 +282,4 @@ export function NodePage() {
     );
   }
   return <NodeDetail key={node.id} node={node} />;
-}
-
-function NodeUsage({ node }: { node: Node }) {
-  const now = useNow(10_000);
-  const metrics = node.capabilities?.metrics;
-  const fresh = metrics && node.state === "ready" && now - new Date(metrics.sampled_at).getTime() < 180_000;
-  const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
-  return <Section title="Node usage" description="Host usage at the last probe. Disk covers the filesystem containing /var/lib/cove; other mounts are listed under Mounted filesystems.">
-    <div className="space-y-4">
-      {fresh ? <>
-        <MeterGroup label="Node usage" columns={3}>
-          <Meter label="CPU" value={metrics.cpu_percent} limit={100} percentValue format={(value) => `${value.toFixed(1)}%`} />
-          <Meter label="Memory used" value={metrics.memory_total - metrics.memory_available} limit={metrics.memory_total} format={gib} />
-          <Meter label="Disk used" value={metrics.disk_total - metrics.disk_available} limit={metrics.disk_total} format={gib} detail={`${gib(metrics.disk_available)} available`} />
-        </MeterGroup>
-        <p className="text-xs text-fg-subtle">Sampled <RelativeTime value={metrics.sampled_at} />.</p>
-      </> : <Notice>Current usage unavailable. Verify the node or upgrade its worker.</Notice>}
-      {node.capabilities?.shared_host?.coolify_detected && <Notice tone="warn" title="Coolify also manages this host">Cove cannot verify Coolify cleanup settings from Docker. Before migration, pause legacy cleanup, auto-deploy, schedules and host patching. Coolify cleanup can remove unused Cove rollback images and unattached storage.</Notice>}
-    </div>
-  </Section>;
 }

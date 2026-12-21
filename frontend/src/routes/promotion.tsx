@@ -1,3 +1,4 @@
+import { Dialog } from "../components/ConfirmDialog";
 import { Select } from "../components/Select";
 import { formText } from "../lib/form-data";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,6 +40,9 @@ export function Promotion() {
  const online = useOnline();
  const [source, setSource] = useState("");
  const [reason, setReason] = useState("");
+ const [review, setReview] = useState(false);
+ const [releaseId, setReleaseId] = useState("");
+ const [repository, setRepository] = useState("");
  const statusId = useId();
  const resources = useQuery(workloadsQuery);
  const releases = useQuery({ queryKey: ["promotion-releases", source], queryFn: ({ signal }) => request<{ releases: { id: string; created_at: string }[] }>("GET", `/api/workloads/${source}/releases`, undefined, signal), enabled: Boolean(source) });
@@ -52,19 +56,46 @@ export function Promotion() {
   // A 409 means an operation started after the last poll; refresh so the form shows it.
   onError: async error => { if (isStatus(error, 409)) await client.invalidateQueries({ queryKey: keys.operations }); },
  });
- function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (reasonError(reason)) return; const data = new FormData(event.currentTarget); promote.mutate(withReason({ source_id: source, release: formText(data, "release"), registry_repository: formText(data, "repository").trim() }, reason)); }
+ const targetEnvironment = resources.data?.find(item => item.id === target.id)?.environment ?? "Project resource";
+ const origin = resources.data?.find(item => item.id === source);
+ const release = releases.data?.releases.find(item => item.id === releaseId);
+ const blocked = sourceGate.blocked || targetGate.blocked || Boolean(held) || resources.isError || releases.isError || !online || !origin || origin.project_id !== target.project_id || origin.kind === "job" || !release || !can(target.permissions, "edit") || !can(origin.permissions, "edit") || Boolean(reasonError(reason));
+ function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (blocked || promote.isPending) return; if (!review) { setReview(true); return; } setReview(false); const data = new FormData(event.currentTarget); promote.mutate(withReason({ source_id: source, release: formText(data, "release"), registry_repository: formText(data, "repository").trim() }, reason)); }
  return <Section width="form" title="Promote a release" description="Deploy the exact service images from another resource in this project. Both resources must have identical Compose service names. The target keeps its own Compose settings, variables, networks, routes, and storage. Images are never rebuilt or substituted if unavailable.">
   <form onSubmit={submit} className="space-y-4">
    <Notice tone="warn">Promotion deploys every service image and may restart containers. It does not copy database contents or undo schema changes. Review target settings and backups before promoting.</Notice>
-   <Field id="promotion-source" label="Source resource"><Select id="promotion-source" className={inputClass} value={source} onChange={event => setSource(event.target.value)} required><option value="">Select resource</option>{resources.data?.filter(item => item.id !== target.id && item.project_id === target.project_id && item.kind !== "job" && can(item.permissions, "edit")).map(item => <option key={item.id} value={item.id}>{item.environment ?? "Project resource"} / {item.name}</option>)}</Select></Field>
-   <Field id="promotion-release" label="Source release"><Select id="promotion-release" name="release" key={source} className={inputClass} required disabled={!releases.data}><option value="">Select successful retained release</option>{releases.data?.releases.map(release => <option key={release.id} value={release.id}>{formatAbsolute(release.created_at)} · {release.id}</option>)}</Select></Field>
-   <Field id="promotion-repository" label="Registry repository" optional hint="For images built locally and promotion to another node, enter a repository such as your-org/cove-releases. Cove publishes to the registry assigned to the source and uses immutable digests. Leave empty for same-node promotion or images already published."><input id="promotion-repository" name="repository" className={inputClass} maxLength={200} /></Field>
+   <Field id="promotion-source" label="Source resource"><Select id="promotion-source" className={inputClass} value={source} onChange={event => { setSource(event.target.value); setReleaseId(""); setRepository(""); }} required><option value="">Select resource</option>{resources.data?.filter(item => item.id !== target.id && item.project_id === target.project_id && item.kind !== "job" && can(item.permissions, "edit")).map(item => <option key={item.id} value={item.id}>{item.environment ?? "Project resource"} / {item.name}</option>)}</Select></Field>
+   <Field id="promotion-release" label="Source release"><Select id="promotion-release" name="release" key={source} value={releaseId} onChange={event => setReleaseId(event.target.value)} className={inputClass} required disabled={!releases.data}><option value="">Select successful retained release</option>{releases.data?.releases.map(release => <option key={release.id} value={release.id}>{formatAbsolute(release.created_at)} · {release.id}</option>)}</Select></Field>
+   <Field id="promotion-repository" label="Registry repository" optional hint="For images built locally and promotion to another node, enter a repository such as your-org/cove-releases. Cove publishes to the registry assigned to the source and uses immutable digests. Leave empty for same-node promotion or images already published."><input id="promotion-repository" name="repository" value={repository} onChange={event => setRepository(event.target.value)} className={inputClass} maxLength={200} /></Field>
    <ReasonField id="promotion-reason" value={reason} onChange={setReason} />
    {(resources.isError || releases.isError) && <Notice tone="error">{errorMessage(resources.error ?? releases.error)}</Notice>}
    {promote.isError && <Notice tone={isStatus(promote.error, 409) ? "warn" : "error"}>{errorMessage(promote.error)}</Notice>}
    {promote.data && <Notice title="Promotion queued"><Link to="/operations/$operationId" params={{ operationId: promote.data.id }} className="underline">View deployment</Link></Notice>}
    <div id={statusId} className="space-y-2 empty:hidden">{held && <p className="text-xs text-fg-muted">{held}</p>}{sourceGate.status}{targetGate.status}</div>
-   <Button type="submit" pending={promote.isPending} disabled={!online || !source || !can(target.permissions, "edit") || Boolean(reasonError(reason)) || sourceGate.blocked || targetGate.blocked || Boolean(held)} aria-describedby={statusId} variant="primary">Promote release</Button>
+   {releases.data?.releases.length === 0 && <Notice>No successful retained releases for this source.</Notice>}
+   {origin && <div className="grid gap-3 border-y border-line py-3 text-[13px] sm:grid-cols-2">
+    <div className="break-all"><p className="text-xs text-fg-muted">Source images</p>{origin.name} · {origin.environment || "Project resource"}</div>
+    <div className="break-all"><p className="text-xs text-fg-muted">Target configuration</p>{target.name} · {targetEnvironment}</div>
+    <p className="text-xs text-fg-muted sm:col-span-2">{origin.node_id === target.node_id ? "Same node" : "Cross-node promotion requires published images."}</p>
+   </div>}
+   <div className="flex flex-wrap justify-end gap-2">
+    <Button type="submit" pending={promote.isPending} disabled={blocked} variant="primary" aria-describedby={statusId}>Review promotion</Button>
+   </div>
+   <Dialog open={review} drawer title="Review promotion" onClose={() => setReview(false)} footer={<>
+    <Button onClick={() => setReview(false)}>Back</Button>
+    <Button type="submit" variant="primary" disabled={blocked || promote.isPending}>Promote release</Button>
+   </>}>
+    <dl className="divide-y divide-line break-all">
+     <div className="py-3"><dt>From {origin?.name}</dt><dd className="font-mono text-xs">{releaseId}</dd></div>
+     <div className="py-3"><dt>Deploy to</dt><dd>{target.name} · {targetEnvironment}</dd></div>
+     <div className="py-3"><dt>Release created</dt><dd>{release ? formatAbsolute(release.created_at) : "Unavailable"}</dd></div>
+     <div className="py-3"><dt>Registry repository</dt><dd>{repository.trim() || "Not specified"}</dd></div>
+     <div className="py-3"><dt>Reason</dt><dd>{reason || "Not specified"}</dd></div>
+    </dl>
+    {blocked && <Notice tone="error">The selected release cannot be submitted. Go back to check availability and access.</Notice>}
+    <p className="mb-3">The server checks service names and image availability when you submit.</p>
+    <Notice tone="warn">Containers may restart. The target keeps its configuration and data.</Notice>
+   </Dialog>
    {promote.isPending && <p className="text-sm text-fg-muted">Preparing immutable image references. Publishing images can take several minutes.</p>}
   </form>
  </Section>;

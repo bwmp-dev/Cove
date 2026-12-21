@@ -8,6 +8,11 @@ const secretValues = ["governance-value-one", "governance-value-two"];
 test.afterEach(() => {
   const database = process.env.COVE_BROWSER_DATABASE;
   if (!database || !/^cove-browser-[a-f0-9]+-db$/.test(database)) throw new Error("Isolated browser database required for cleanup");
+  // A failed assertion after enabling approvals would block every subsequent fixture deployment.
+  if (test.info().status !== "passed") {
+    execFileSync("docker", ["exec", database, "psql", "-U", "postgres", "-d", "cove", "-c",
+      "UPDATE deployment_policies SET approval=false WHERE team_id='default' AND project_id IS NULL AND environment_id IS NULL AND approval"]);
+  }
   const resources = execFileSync("docker", ["exec", database, "psql", "-U", "postgres", "-d", "cove", "-Atc", "UPDATE workloads w SET manually_stopped=true WHERE NOT EXISTS(SELECT 1 FROM operations o WHERE o.workload_id=w.id AND o.state IN ('queued','running')) RETURNING w.id"], { encoding: "utf8" }).split(/\s+/).filter(value => /^[a-f0-9]{32}$/.test(value));
   for (const resource of resources) {
     const ids = execFileSync("docker", ["ps", "-aq", "--filter", `label=com.docker.compose.project=cove-${resource}`], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
@@ -64,13 +69,16 @@ test("deployment reasons, release comparison, team schedule and emergency overri
   await page.getByRole("button", { name: "Create project", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Governance project", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-  await page.getByRole("button", { name: "Custom Compose or Git" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("governance-app");
-  await page.getByLabel("Node", { exact: true }).click();
-  await page.getByRole("listbox").getByRole("option", { name: "ready-browser-worker", exact: true }).click();
+  await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   const editor = page.getByLabel("Compose file", { exact: true });
   await editor.fill(compose);
   expect(visible(await editor.evaluate((element) => Array.from(element.querySelectorAll(".cm-line"), (line) => line.textContent).join("\n")))).toBe(visible(compose));
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("governance-app");
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name: "governance-app", exact: true })).toBeVisible();
   const url = page.url();
@@ -80,7 +88,9 @@ test("deployment reasons, release comparison, team schedule and emergency overri
   const saved = await (await page.request.get(`/api/workloads/${id}`)).json() as { compose: string };
   expect(visible(saved.compose)).toBe(visible(compose));
   const setMode = async (value: string) => {
-    await page.goto(`${url}/environment`);
+    const sections = page.getByRole("navigation", { name: "Resource sections" });
+    await sections.getByText("Configure", { exact: true }).click();
+    await sections.getByRole("link", { name: "Environment variables", exact: true }).click();
     const variables = page.getByRole("region", { name: "Environment variables", exact: true });
     const savedMode = variables.getByRole("list", { name: "Saved variables" }).getByText("MODE", { exact: true });
     await variables.getByRole("button", { name: "Add variable", exact: true }).click();
@@ -114,7 +124,7 @@ test("deployment reasons, release comparison, team schedule and emergency overri
   await confirmDeploy.focus();
   await page.keyboard.press("Enter");
   await expect(deployDialog).toBeHidden();
-  const latest = page.getByRole("region", { name: "Latest operation" }).getByRole("link", { name: "Deploy", exact: true });
+  const latest = page.getByRole("region", { name: "Recent operations" }).getByRole("link", { name: "Deploy", exact: true });
   await expect(latest).toBeVisible({ timeout: 30_000 });
   const first = (await latest.getAttribute("href"))?.split("/").pop() ?? "";
   expect((await (await page.request.get(`/api/operations/${first}`)).json() as { reason: string }).reason).toBe("Initial governance deploy");
@@ -127,7 +137,7 @@ test("deployment reasons, release comparison, team schedule and emergency overri
   await settle(page, secondOperation.id);
 
   await page.goto(`${url}/operations`);
-  await expect(page.getByText("Reason: Second governance deploy", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Operation history" }).getByText("Second governance deploy", { exact: true })).toBeVisible();
   await page.goto(`/operations/${secondOperation.id}`);
   await expect(page.getByText("Second governance deploy", { exact: true })).toBeVisible();
   await capture(page, testInfo, "governance-operation-reason");
@@ -144,7 +154,10 @@ test("deployment reasons, release comparison, team schedule and emergency overri
   await capture(page, testInfo, "governance-instance-settings");
 
   // Release comparison shows which settings changed, never their values.
-  await page.goto(`${url}/configuration-history`);
+  await page.goto(url);
+  const sections = page.getByRole("navigation", { name: "Resource sections" });
+  await sections.getByText("Deployment", { exact: true }).click();
+  await sections.getByRole("link", { name: "Change history", exact: true }).click();
   const comparison = page.getByRole("region", { name: "Compare releases", exact: true });
   await chooseOption(comparison.getByLabel("From release", { exact: true }), 2);
   await chooseOption(comparison.getByLabel("To release", { exact: true }), 1);
@@ -160,6 +173,7 @@ test("deployment reasons, release comparison, team schedule and emergency overri
 
   // Team schedule: invalid rows are reported in place and unsaved; a valid approval policy saves.
   await page.goto("/team");
+  await page.getByRole("button", { name: "Policies", exact: true }).click();
   const policy = page.getByRole("form", { name: "team deployment policy" });
   await policy.getByRole("button", { name: "Deployment policy", exact: true }).click();
   await policy.getByLabel("Require approval for deployments and rollbacks").check();
@@ -175,6 +189,7 @@ test("deployment reasons, release comparison, team schedule and emergency overri
   await policy.getByRole("button", { name: "Save deployment policy", exact: true }).click();
   await expect(policy.getByText("Deployment policy saved.", { exact: true })).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: "Policies", exact: true }).click();
   await expect(policy.getByText(/^Approval required/)).toBeVisible();
 
   // An approval-gated deployment can be overridden once with a required, recorded reason.
@@ -208,6 +223,7 @@ test("deployment reasons, release comparison, team schedule and emergency overri
   await capture(page, testInfo, "governance-emergency-override");
 
   await page.goto("/team");
+  await page.getByRole("button", { name: "Policies", exact: true }).click();
   await policy.getByRole("button", { name: "Deployment policy", exact: true }).click();
   await policy.getByLabel("Require approval for deployments and rollbacks").uncheck();
   await policy.getByRole("button", { name: "Save deployment policy", exact: true }).click();

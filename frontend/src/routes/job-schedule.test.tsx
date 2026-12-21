@@ -10,7 +10,7 @@ import { JobSchedule } from "./job-schedule";
 const base: Workload = { id: "job-1", name: "nightly", kind: "job", node_id: "n1", manually_stopped: false, deployed: true, permissions: ["read", "operate", "edit"], project_id: "p1", compose: "", environment_keys: [], source: null, has_source_token: false };
 let resource: Workload = base;
 
-vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a> }));
+vi.mock("@tanstack/react-router", () => ({ useBlocker: () => ({ status: "idle" }), Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a> }));
 vi.mock("../api/client", async importOriginal => ({ ...await importOriginal<typeof import("../api/client")>(), request: vi.fn() }));
 vi.mock("./workload-detail", () => ({ useResource: () => resource }));
 // jsdom does not implement modal dialogs.
@@ -333,4 +333,18 @@ it("blocks Run now while the job's environment is paused", async () => {
   renderSchedule();
   expect(await screen.findByText("The environment is paused. Running the job is available after it resumes.")).toBeInTheDocument();
   expect(runButton()).toBeDisabled();
+});
+
+it("applies presets in the selected timezone and discards all schedule changes together", async () => {
+  serve();
+  renderSchedule();
+  const cron = await screen.findByLabelText("Cron expression");
+  fireEvent.click(screen.getByRole("button", { name: "Every week" }));
+  expect(cron).toHaveValue("0 3 * * 1");
+  expect(screen.queryByText("Next scheduled times (UTC)")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "UTC" } });
+  expect(screen.getByText("Next scheduled times (UTC)")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(cron).toHaveValue(saved.cron);
+  expect(screen.getByLabelText("Time zone")).toHaveValue(saved.timezone);
 });

@@ -81,3 +81,59 @@ it("validates new file names before contacting the worker and opens the saved fi
   await waitFor(() => expect(onClose).toHaveBeenCalledWith("extra.yaml"));
   expect(request).toHaveBeenCalledWith("PUT", "/api/nodes/node-1/ingress-config/files/extra.yaml", { content: "http: {}\n", revision: "", change_id: changeId });
 });
+
+it("shows the changed block without submitting the draft", async () => {
+  vi.mocked(request).mockResolvedValueOnce(file("managed"));
+  renderEditor("legacy-import.yaml");
+  const editor = await screen.findByLabelText("Configuration");
+  const updated = content.replace("service: legacy", "service: next");
+  fireEvent.change(editor, { target: { value: updated } });
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(screen.getByText("http.routers/legacy")).toBeVisible();
+  expect(screen.getByText(/5\s+- service: legacy/)).toBeVisible();
+  expect(screen.getByText(/5\s+\+ service: next/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Split editor" }));
+  expect(screen.getByText("Loaded file")).toBeVisible();
+  expect(screen.getByLabelText("Configuration")).toHaveValue(updated);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("links worker diagnostics to draft lines and clears them when the draft changes", async () => {
+  vi.mocked(request).mockResolvedValueOnce(file("managed")).mockResolvedValueOnce({
+    action: "validate", name: "legacy-import.yaml", state: "invalid",
+    problems: ["Line 5: invalid service"], started_at: "2026-11-20T10:00:00Z",
+  });
+  renderEditor("legacy-import.yaml");
+  const editor = await screen.findByLabelText<HTMLTextAreaElement>("Configuration");
+  fireEvent.click(screen.getByRole("button", { name: "Check only" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go to line 5" }));
+  await waitFor(() => expect(editor).toHaveFocus());
+  expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toContain("service: legacy");
+  fireEvent.change(editor, { target: { value: content + "# revised" } });
+  await waitFor(() => expect(screen.queryByText("Line 5: invalid service")).not.toBeInTheDocument());
+});
+
+it("retains the draft while a restore pauses changes and allows correction after recovery", async () => {
+  vi.mocked(request).mockResolvedValueOnce(file("managed"));
+  const client = new QueryClient();
+  const onClose = vi.fn();
+  const onLock = vi.fn();
+  const panel = (blocked?: string) => <QueryClientProvider client={client}>
+    <ProxyFileEditor nodeId="node-1" name="legacy-import.yaml" existing={["legacy-import.yaml"]} onClose={onClose} onLock={onLock} blocked={blocked} />
+  </QueryClientProvider>;
+  const { rerender } = render(panel());
+  const editor = await screen.findByLabelText("Configuration");
+  const updated = content + "# draft";
+  fireEvent.change(editor, { target: { value: updated } });
+  expect(onLock).toHaveBeenLastCalledWith(true);
+  rerender(panel("The previous change is being restored."));
+  expect(editor).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "Validate and apply" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Check only" })).toBeDisabled();
+  rerender(panel());
+  expect(editor).toHaveValue(updated);
+  expect(editor).not.toHaveAttribute("readonly");
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(editor).toHaveValue(content);
+  expect(onLock).toHaveBeenLastCalledWith(false);
+});

@@ -1,3 +1,4 @@
+import { rememberProject } from "../lib/project-history";
 import { SharedVariables } from "../components/SharedVariables";
 import { DeploymentPolicy } from "../components/DeploymentPolicy";
 import { ResourceDefaultsSection } from "../components/ResourceDefaults";
@@ -7,7 +8,7 @@ import { EnvironmentSuspensionSection } from "../components/EnvironmentSuspensio
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { FileCog, Folder, GitBranch, Layers, Plus } from "lucide-react";
-import { createContext, Fragment, use, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, Fragment, use, useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage } from "../api/client";
 import { projectsQuery, useCreateEnvironment, useDeleteEnvironment, useDeleteProject, type Environment, type Project } from "../api/projects";
 import { workloadsQuery } from "../api/queries";
@@ -16,12 +17,12 @@ import { ActionMenu, type MenuAction } from "../components/ActionMenu";
 import { DeploymentPlan } from "../components/DeploymentPlan";
 import { CloneForm } from "../components/Clone";
 import { ConfirmDialog, Dialog } from "../components/ConfirmDialog";
-import { PlacementRow } from "../components/EnvironmentList";
 import { Notes } from "../components/Notes";
 import { PinButton } from "../components/PinButton";
 import { ProjectCosts } from "../components/ProjectCosts";
+import { NeedsAttention, ResourceMatrix } from "../components/ResourceMatrix";
 import { StatusPageSettings } from "../components/StatusPageSettings";
-import { Breadcrumbs, Button, EmptyState, Field, LoadingRows, MetaList, Notice, PageHeader, QueryError, Section, SectionGrid, TabNav } from "../components/ui";
+import { Breadcrumbs, Button, EmptyState, Field, LoadingRows, MetaList, Notice, PageHeader, QueryError, SectionGrid, TabNav } from "../components/ui";
 import { canCompareEnvironments, canExportConfiguration, countLabel, nodeNames, previewEnvironments, productionEnvironments, resourcesIn, suggestedEnvironments } from "../lib/hierarchy";
 import { useOnline } from "../lib/hooks";
 import { can, canCreateProjects } from "../lib/permissions";
@@ -244,6 +245,10 @@ function EnvironmentActions({ project, environment, resources }: { project: Proj
 }
 
 function ProjectFrame({ project, workloads, environmentId, crumbsRoot }: { project: Project; workloads: WorkloadSummary[]; environmentId: string | undefined; crumbsRoot: ReactNode }) {
+  const viewer = useSession();
+  useEffect(() => {
+    if (viewer) rememberProject(`cove.projects.${viewer.user_id}.${viewer.team_id}.recent`, project.id);
+  }, [project.id, viewer]);
   const context = useMemo(() => ({ project, resources: resourcesIn(workloads, project.id) }), [project, workloads]);
   const { resources } = context;
   const [creating, setCreating] = useState(false);
@@ -350,33 +355,22 @@ export function ProjectOverview() {
   const { project, resources } = useProject();
   const shared = resources.filter((resource) => !resource.environment_id);
   const editable = can(project.permissions, "edit");
+  const hasEnvironments = productionEnvironments(project).length > 0;
 
   return (
     <>
-      <Section title="Environments" description="Each environment holds its own resources, which can run on different nodes." flush>
-        {productionEnvironments(project).length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-fg-muted">Environments are optional. Add one to separate production from staging or development.</p>
-        ) : (
-          <ul aria-label={`Environments in ${project.name}`} className="divide-y divide-line">
-            {productionEnvironments(project).map((environment) => {
-              const inEnvironment = resources.filter((resource) => resource.environment_id === environment.id);
-              return (
-                <PlacementRow
-                  key={environment.id}
-                  projectId={project.id}
-                  environmentId={environment.id}
-                  name={environment.name}
-                  resources={inEnvironment}
-                  actions={editable && <EnvironmentActions project={project} environment={environment} resources={inEnvironment.length} />}
-                />
-              );
-            })}
-          </ul>
-        )}
-      </Section>
-      {can(project.permissions, "read") && (
+      {hasEnvironments ? (
+        <ResourceMatrix project={project} resources={resources} />
+      ) : (
+        <div className="px-4 pt-5 sm:px-6">
+          <Notice title="No environments yet">Environments are optional. Each one you add becomes a column in a resource matrix here, so resources with the same name line up across environments.</Notice>
+        </div>
+      )}
+      <NeedsAttention project={project} resources={resources} />
+      {can(project.permissions, "read") && (shared.length > 0 || !hasEnvironments) && (
         <EnvironmentResources
           projectId={project.id}
+          scopeName="Project resource"
           title="Project resources"
           description="Shared across environments. Connect them to environment resources with private connections."
           resources={shared}
@@ -419,6 +413,7 @@ export function EnvironmentPage() {
         <EnvironmentResources
           projectId={project.id}
           environmentId={environment.id}
+          scopeName={`Preview ${environment.name}`}
           title="Preview resources"
           description="The preview's own copies and the private connections and shared networks between them. Nothing here connects to production."
           resources={inEnvironment}
@@ -437,6 +432,7 @@ export function EnvironmentPage() {
       <EnvironmentResources
         projectId={project.id}
         environmentId={environment.id}
+        scopeName={environment.name}
         title={`Resources in ${environment.name}`}
         description="Compose services and jobs, where each runs, and the private connections between them."
         resources={inEnvironment}

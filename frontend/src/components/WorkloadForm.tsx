@@ -1,36 +1,23 @@
-import { Select } from "./Select";
 import { ChoiceGroup, type Choice } from "./ChoiceGroup";
 import { ResourcePlacement } from "./ResourcePlacement";
-import type { ResourceDraft } from "../api/templates";
 import { PlacementAdvice } from "./PlacementAdvice";
 import { Link } from "@tanstack/react-router";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { Project } from "../api/projects";
-import type { Node, Route, WorkloadInput } from "../api/types";
+import type { Node } from "../api/types";
 import { formatBytes } from "../lib/format";
-import { byteLength, composeLimit, formValues, isSSHRepository, routeLimits, routeRows, validateRoutes, validateWorkload, type EnvRow, type SourceKind, type WorkloadFormErrors, type WorkloadFormValues } from "../lib/workload-form";
-import { splitRoutes, transportOf, transportRows, transportSummary, transportTargets, validateTransports, type TransportRow } from "../lib/route-transports";
+import { byteLength, composeLimit, isSSHRepository, type EnvRow, type RouteRow, type SourceKind, type WorkloadFormErrors, type WorkloadFormValues } from "../lib/workload-form";
+import { transportOf, transportSummary, transportTargets, type TransportRow } from "../lib/route-transports";
 import { ComposeEditor } from "./ComposeEditor";
 import { EnvironmentEditor } from "./EnvironmentEditor";
 import { RouteEditor } from "./RouteEditor";
-import { nodeStates, routeProtocolOf } from "../lib/nodes";
-import { Button, Field, Notice, SwitchField } from "./ui";
+import type { ConfigureErrors, PlacementErrors, PlacementValues, ProviderState, RepositoryAccess } from "../lib/resource-creation";
+import { NodeStateLabel } from "./status";
+import { Button, Field, Notice, Subsection, SwitchField } from "./ui";
 import { GitProviderPicker } from "./GitProviderPicker";
-import { automaticDescription, emptySelection, reportingDescription, type ProviderRepository, type ProviderSelection, type ProviderSourceInput } from "../api/git-providers";
-import { buttonClass, describedBy, inputClass } from "../lib/styles";
+import { automaticDescription, reportingDescription, type ProviderRepository, type ProviderSelection } from "../api/git-providers";
+import { buttonClass, choiceClass, describedBy, inputClass } from "../lib/styles";
 import { Trash2 } from "lucide-react";
-
-export function FormSection({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="grid gap-x-8 gap-y-3 px-4 pt-5 sm:px-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
-      <div>
-        <h2 className="text-sm font-semibold text-fg">{title}</h2>
-        {description && <p className="mt-1 text-xs leading-relaxed text-fg-muted">{description}</p>}
-      </div>
-      <div className="max-w-3xl min-w-0 space-y-5 rounded-lg border border-line bg-surface p-4">{children}</div>
-    </section>
-  );
-}
 
 const kindChoices: Choice<"service" | "job">[] = [
   { value: "service", label: "Service", description: "Long-running containers that stay up after deploy." },
@@ -42,7 +29,7 @@ const sourceChoices: Choice<SourceKind>[] = [
   { value: "git", label: "Git repository", description: "Clone a branch over HTTPS on each deploy." },
 ];
 
-type SetValue = <K extends keyof WorkloadFormValues>(key: K, value: WorkloadFormValues[K]) => void;
+export type SetValue = <K extends keyof WorkloadFormValues>(key: K, value: WorkloadFormValues[K]) => void;
 
 export function TypeFields({ values, errors, set, kindHint }: { values: WorkloadFormValues; errors: WorkloadFormErrors; set: SetValue; kindHint?: ReactNode }) {
   const id = useId();
@@ -206,9 +193,7 @@ export function SourceFields({ values, errors, set, tokenHint, tokenSaved = fals
   );
 }
 
-export type ProviderLink = Pick<ProviderSourceInput, "connection_id" | "repository_id" | "automatic" | "reporting">;
-
-const accessChoices: Choice<"url" | "provider">[] = [
+const accessChoices: Choice<RepositoryAccess>[] = [
   { value: "url", label: "Repository URL", description: "HTTPS with an optional access token, or SSH with a deploy key." },
   { value: "provider", label: "Git provider", description: "Choose a repository from a GitLab, Gitea, Forgejo, Codeberg or Bitbucket Cloud connection." },
 ];
@@ -237,7 +222,7 @@ function ProviderFields({ selection, errors, automatic, reporting, onSelection, 
 
 // Listeners exist only on the node and are chosen per resource, so template TCP and UDP routes are created exactly as the
 // template defines them and edited on the Domains page afterwards. The control plane checks their listeners.
-function TemplateTransports({ rows, errors, onRemove }: { rows: TransportRow[]; errors: Record<string, string>; onRemove: (id: string) => void }) {
+export function TemplateTransports({ rows, errors, onRemove }: { rows: TransportRow[]; errors: Record<string, string>; onRemove: (id: string) => void }) {
   const id = useId();
   return (
     <section aria-labelledby={`${id}-title`} className="space-y-2 border-t border-line pt-4">
@@ -272,231 +257,158 @@ function TemplateTransports({ rows, errors, onRemove }: { rows: TransportRow[]; 
   );
 }
 
-function checkTemplateTransports(rows: TransportRow[], node: Node | undefined, httpCount: number): { routes?: Route[]; errors: Record<string, string> } {
-  if (rows.length === 0) return { routes: [], errors: {} };
-  // Without a node the worker's support is unknown; the node error already blocks the request.
-  if (!node) return { errors: {} };
-  return validateTransports(rows, { routeProtocol: routeProtocolOf(node), listeners: undefined, saved: [], httpCount });
+interface CustomConfigureProps {
+  values: WorkloadFormValues;
+  errors: ConfigureErrors;
+  set: SetValue;
+  routes: RouteRow[];
+  routeErrors: Record<string, string>;
+  onRoutes: (routes: RouteRow[]) => void;
+  access: RepositoryAccess;
+  onAccess: (access: RepositoryAccess) => void;
+  provider: ProviderState;
+  onProvider: (provider: ProviderState) => void;
 }
 
-interface WorkloadFormProps {
-  draft?: ResourceDraft;
+// The Compose or Git configuration of a resource that is not created from a template.
+export function CustomConfigureFields({ values, errors, set, routes, routeErrors, onRoutes, access, onAccess, provider, onProvider }: CustomConfigureProps) {
+  const id = useId();
+  return (
+    <div className="divide-y divide-line">
+      <Subsection title="Type" description="Decides how deploys are run and how their results are reported.">
+        <TypeFields values={values} errors={errors} set={set} />
+      </Subsection>
+      <Subsection title="Source">
+        <SourceFields
+          values={values}
+          errors={errors}
+          set={set}
+          tokenHint="Needed for private repositories. Stored encrypted and never shown again."
+          access={<ChoiceGroup legend="Repository access" name={`${id}-access`} value={access} choices={accessChoices} onChange={onAccess} />}
+          provider={
+            access === "provider" ? (
+              <ProviderFields
+                selection={provider.selection}
+                errors={errors}
+                automatic={provider.automatic}
+                reporting={provider.reporting}
+                onSelection={(selection) => {
+                  onProvider({ ...provider, selection });
+                  set("branch", selection.branch);
+                }}
+                onRepository={(repository) => set("repository", repository?.clone_url ?? "")}
+                onAutomatic={(automatic) => onProvider({ ...provider, automatic })}
+                onReporting={(reporting) => onProvider({ ...provider, reporting })}
+              />
+            ) : undefined
+          }
+        />
+      </Subsection>
+      {values.kind === "service" && (
+        <Subsection
+          title="Routes"
+          description="The worker serves HTTPS directly. Point DNS at the chosen node and make ports 80 and 443 available; deployment provisions a managed Traefik proxy. Existing services occupying those ports are not replaced. To serve a certificate you provide, upload it on the resource's Domains page after creating it. TCP and UDP routes are also added there, once the resource exists."
+        >
+          <RouteEditor routes={routes} errors={routeErrors} onChange={onRoutes} />
+        </Subsection>
+      )}
+      <Subsection title="Environment" description="Delivered to Compose on the node at deploy time. Values are encrypted at rest and never shown again after saving.">
+        <EnvironmentEditor rows={values.environment ?? []} errors={errors.rows} onChange={(rows: EnvRow[]) => set("environment", rows)} />
+        {errors.environment && <p className="text-xs text-bad">{errors.environment}</p>}
+      </Subsection>
+    </div>
+  );
+}
+
+interface PlacementFieldsProps {
+  values: PlacementValues;
+  errors: PlacementErrors;
+  onChange: (values: PlacementValues) => void;
   nodes: Node[];
   projects: Project[];
-  initialEnvironmentId: string;
-  initialProjectId: string;
-  pending: boolean;
-  serverError: string | null;
-  submitLabel: string;
-  cancel: ReactNode;
-  // `provider` is connected after the resource is created, because the connection is saved per resource.
-  onSubmit: (input: WorkloadInput, provider?: ProviderLink) => void;
+  // What the chosen node needs, such as "0.25 CPU · 512 MiB memory".
+  requirement?: string;
+  hosts: string[];
+  // Node-dependent route checks, shown below the node choice.
+  children?: ReactNode;
 }
 
-// Creates a resource. Existing resources are edited section by section on the resource pages.
-export function WorkloadForm({ draft, nodes, projects, initialEnvironmentId, initialProjectId, pending, serverError, submitLabel, cancel, onSubmit }: WorkloadFormProps) {
-  const [values, setValues] = useState(() => formValues(undefined, draft));
-  const [errors, setErrors] = useState<WorkloadFormErrors>({});
-  const [routeErrors, setRouteErrors] = useState<Record<string, string>>({});
-  const [resourcePlacement, setResourcePlacement] = useState(initialProjectId ? `${initialProjectId}:${initialEnvironmentId}` : "");
-  const [routes, setRoutes] = useState(() => routeRows(splitRoutes(draft?.routes).http));
-  const [transports, setTransports] = useState(() => transportRows(draft?.routes ?? []));
-  const [access, setAccess] = useState<"url" | "provider">("url");
-  const [selection, setSelection] = useState<ProviderSelection>(emptySelection);
-  const [automatic, setAutomatic] = useState(true);
-  const [reporting, setReporting] = useState(false);
+// Name, project placement and node, shared by every kind of new resource.
+export function PlacementFields({ values, errors, onChange, nodes, projects, requirement, hosts, children }: PlacementFieldsProps) {
   const id = useId();
-
-  const set: SetValue = (key, value) => setValues((current) => ({ ...current, [key]: value }));
-
-  function chooseAccess(next: "url" | "provider") {
-    setAccess(next);
-    setSelection(emptySelection);
-    setValues((current) => ({ ...current, repository: "", branch: next === "url" ? "main" : "", token: "", sshHostKey: "" }));
-  }
-
+  const set = <K extends keyof PlacementValues>(key: K, value: PlacementValues[K]) => onChange({ ...values, [key]: value });
   const readyNodes = nodes.filter((node) => node.state === "ready");
-  const fileSecrets = draft?.file_secrets ?? [];
-  const selectedNode = nodes.find((node) => node.id === values.nodeId);
-  const [placementProject = "", placementEnvironment = ""] = resourcePlacement.split(":");
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const linked = values.sourceKind === "git" && access === "provider";
-    const result = validateWorkload(linked ? { ...values, token: "", sshHostKey: "" } : values, "create");
-    if (linked && (selection.connectionId === null || selection.repositoryId === null || !selection.branch)) {
-      result.errors.repository = "Select a connection, repository and branch.";
-      delete result.input;
-    }
-    const service = values.kind === "service";
-    const checkedRoutes = service ? validateRoutes(routes, [], [], routeProtocolOf(selectedNode)) : { routes: [], errors: {} };
-    const checkedTransports = service ? checkTemplateTransports(transports, selectedNode, routes.length) : { routes: [], errors: {} };
-    setErrors(result.errors);
-    setRouteErrors({ ...checkedRoutes.errors, ...checkedTransports.errors });
-    if (result.input && checkedRoutes.routes && checkedTransports.routes && resourcePlacement) {
-      const [projectId, environmentId] = resourcePlacement.split(":");
-      const provider = linked && selection.connectionId !== null && selection.repositoryId !== null ? { connection_id: selection.connectionId, repository_id: selection.repositoryId, automatic, reporting } : undefined;
-      const input: WorkloadInput = { ...result.input, routes: [...checkedRoutes.routes, ...checkedTransports.routes], project_id: projectId, environment_id: environmentId };
-      if (fileSecrets.length > 0) input.file_secrets = fileSecrets;
-      onSubmit(input, provider);
-    } else {
-      const form = event.currentTarget;
-      requestAnimationFrame(() => form.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
-    }
-  }
-
-  const environment = values.environment ?? [];
-
+  const ordered = [...readyNodes, ...nodes.filter((node) => node.state !== "ready")];
+  const chosen = nodes.find((node) => node.id === values.nodeId);
+  const [projectId = "", environmentId = ""] = values.placement.split(":");
   return (
-    <form onSubmit={submit} noValidate>
-      <fieldset disabled={pending} className="min-w-0">
-        <FormSection title="General" description="Where the resource is listed and which node runs it.">
-          <Field id={`${id}-name`} label="Name" error={errors.name}>
-            <input
-              id={`${id}-name`}
-              className={inputClass}
-              value={values.name}
-              onChange={(event) => set("name", event.target.value)}
-              maxLength={120}
-              autoComplete="off"
-              aria-invalid={errors.name ? true : undefined}
-              aria-describedby={describedBy(`${id}-name`, errors.name)}
-            />
-          </Field>
-          <ResourcePlacement projects={projects} value={resourcePlacement} onChange={setResourcePlacement} />
-          {readyNodes.length === 0 ? (
-            <Notice
-              tone="warn"
-              title="No ready nodes"
-              action={
-                <Link to="/nodes" className={buttonClass("secondary")}>
-                  Open nodes
-                </Link>
-              }
-            >
-              A resource needs a node that has passed SSH verification with Docker Compose available.
-            </Notice>
-          ) : (
-            <Field id={`${id}-node`} label="Node" error={errors.nodeId} hint="The Compose stack runs entirely on this node.">
-              <Select
-                id={`${id}-node`}
-                className={inputClass}
-                value={values.nodeId}
-                onChange={(event) => set("nodeId", event.target.value)}
-                aria-invalid={errors.nodeId ? true : undefined}
-                aria-describedby={describedBy(`${id}-node`, errors.nodeId, true)}
-              >
-                <option value="">Select a node</option>
-                {nodes.map((node) => (
-                  <option key={node.id} value={node.id} disabled={node.state !== "ready"}>
-                    {node.state === "ready" ? node.name : `${node.name} (${nodeStates[node.state]?.label ?? node.state})`}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
-          {resourcePlacement && readyNodes.length > 0 && (
-            <PlacementAdvice
-              key={resourcePlacement}
-              projectId={placementProject}
-              environmentId={placementEnvironment}
-              selectedNodeId={values.nodeId}
-            />
-          )}
-        </FormSection>
-
-        <FormSection title="Type" description="Decides how deploys are run and how their results are reported.">
-          <TypeFields values={values} errors={errors} set={set} />
-        </FormSection>
-
-        <FormSection title="Source">
-          <SourceFields
-            values={values}
-            errors={errors}
-            set={set}
-            tokenHint="Needed for private repositories. Stored encrypted and never shown again."
-            access={<ChoiceGroup legend="Repository access" name={`${id}-access`} value={access} choices={accessChoices} onChange={chooseAccess} />}
-            provider={
-              access === "provider" ? (
-                <ProviderFields
-                  selection={selection}
-                  errors={errors}
-                  automatic={automatic}
-                  reporting={reporting}
-                  onSelection={(next) => {
-                    setSelection(next);
-                    set("branch", next.branch);
-                  }}
-                  onRepository={(repository) => set("repository", repository?.clone_url ?? "")}
-                  onAutomatic={setAutomatic}
-                  onReporting={setReporting}
-                />
-              ) : undefined
-            }
+    <div className="divide-y divide-line">
+      <Subsection>
+        <Field id={`${id}-name`} label="Name" error={errors.name}>
+          <input
+            id={`${id}-name`}
+            className={inputClass}
+            value={values.name}
+            onChange={(event) => set("name", event.target.value)}
+            maxLength={120}
+            autoComplete="off"
+            aria-invalid={errors.name ? true : undefined}
+            aria-describedby={describedBy(`${id}-name`, errors.name)}
           />
-        </FormSection>
-
-        {values.kind === "service" && (
-          <FormSection
-            title="Routes"
-            description="The worker serves HTTPS directly. Point DNS at this node and make ports 80 and 443 available; deployment provisions a managed Traefik proxy. Existing services occupying those ports are not replaced. To serve a certificate you provide, upload it on the resource's Domains page after creating it. New TCP and UDP routes are also added there, once the resource exists."
-          >
-            <RouteEditor
-              routes={routes}
-              errors={routeErrors}
-              policies={selectedNode ? Boolean(selectedNode.capabilities?.route_policies) : undefined}
-              extensions={selectedNode ? (selectedNode.capabilities?.route_protocol ?? 0) >= 2 : undefined}
-              routeProtocol={routeProtocolOf(selectedNode)}
-              capacity={routeLimits.routes - transports.length}
-              onChange={setRoutes}
-            />
-            {transports.length > 0 && (
-              <TemplateTransports
-                rows={transports}
-                errors={routeErrors}
-                onRemove={(key) => {
-                  setTransports((current) => current.filter((row) => row.id !== key));
-                  setRouteErrors((current) => Object.fromEntries(Object.entries(current).filter(([name]) => name !== "transports" && name !== key && !name.startsWith(`${key}.`))));
-                }}
-              />
-            )}
-          </FormSection>
-        )}
-
-        <FormSection title="Environment" description="Delivered to Compose on the node at deploy time. Values are encrypted at rest and never shown again after saving.">
-          <EnvironmentEditor rows={environment} errors={errors.rows} onChange={(rows: EnvRow[]) => set("environment", rows)} />
-          {errors.environment && <p className="text-xs text-bad">{errors.environment}</p>}
-          {fileSecrets.length > 0 && (
-            <div className="space-y-1 text-xs text-fg-muted">
-              <p>The template mounts these variables as files instead of exposing them as environment values. Keep the variables listed here.</p>
-              <ul className="space-y-0.5">
-                {fileSecrets.map((file) => (
-                  <li key={file.name} className="break-all">
-                    <span className="font-mono text-fg">{file.variable}</span> → <span className="font-mono">{file.name}</span>
-                    {file.services.length > 0 && ` in ${file.services.join(", ")}`}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </FormSection>
-      </fieldset>
-
-      <div className="space-y-4 px-4 py-5 sm:px-6 lg:pl-[calc(14rem+3.5rem)]">
-        {(errors.form || serverError) && (
-          <div className="max-w-3xl">
-            <Notice tone="error" title="Could not create the resource">
-              {errors.form ?? serverError}
-            </Notice>
-          </div>
-        )}
-        <div className="flex items-center gap-2">
-          <Button type="submit" variant="primary" pending={pending} disabled={readyNodes.length === 0 || !resourcePlacement}>
-            {submitLabel}
-          </Button>
-          {cancel}
+        </Field>
+        <div>
+          <ResourcePlacement projects={projects} value={values.placement} onChange={(placement) => set("placement", placement)} />
+          {errors.placement && <p className="mt-1.5 text-xs text-bad">{errors.placement}</p>}
         </div>
-      </div>
-    </form>
+      </Subsection>
+      <Subsection>
+        {readyNodes.length === 0 ? (
+          <Notice
+            tone="warn"
+            title="No ready nodes"
+            action={
+              <Link to="/nodes" className={buttonClass("secondary")}>
+                Open nodes
+              </Link>
+            }
+          >
+            A resource needs a node that has passed SSH verification with Docker Compose available.
+          </Notice>
+        ) : (
+          <fieldset aria-invalid={errors.nodeId ? true : undefined} aria-describedby={`${id}-node-hint${errors.nodeId ? ` ${id}-node-error` : ""}`}>
+            <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3">
+              <legend className="text-[13px] font-medium text-fg">Node</legend>
+              {requirement && <span className="text-xs text-fg-muted">Needs {requirement}</span>}
+            </div>
+            <p id={`${id}-node-hint`} className="mb-2 text-xs text-fg-muted">
+              The Compose stack runs entirely on this node, and its data is stored there.
+            </p>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {ordered.map((node) => (
+                <label key={node.id} className={choiceClass}>
+                  <input type="radio" name={`${id}-node`} value={node.id} checked={values.nodeId === node.id} disabled={node.state !== "ready"} onChange={() => set("nodeId", node.id)} className="accent-fg" />
+                  <span className="min-w-0 flex-1 truncate font-medium text-fg" title={node.name}>
+                    {node.name}
+                  </span>
+                  <NodeStateLabel state={node.state} />
+                </label>
+              ))}
+            </div>
+            {errors.nodeId && (
+              <p id={`${id}-node-error`} className="mt-1.5 text-xs text-bad">
+                {errors.nodeId}
+              </p>
+            )}
+          </fieldset>
+        )}
+        {values.placement && readyNodes.length > 0 && <PlacementAdvice key={values.placement} projectId={projectId} environmentId={environmentId} selectedNodeId={values.nodeId} />}
+        {hosts.length > 0 && (
+          <p className="text-xs text-fg-muted">
+            Point <span className="font-mono break-all text-fg">{hosts.join(", ")}</span> at {chosen ? <span className="text-fg">{chosen.name}</span> : "the chosen node"} before deploying.
+          </p>
+        )}
+      </Subsection>
+      {children && <Subsection>{children}</Subsection>}
+    </div>
   );
 }

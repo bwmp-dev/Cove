@@ -6,6 +6,7 @@ import { CloudflareConnect } from "./CloudflareConnect";
 
 vi.mock("../api/client", () => ({ request: vi.fn(), errorMessage: () => "Could not connect" }));
 vi.mock("../lib/session", () => ({ useSession: () => ({ is_admin: false }) }));
+vi.mock("@tanstack/react-router", () => ({ useBlocker: () => ({ status: "idle" }) }));
 afterEach(() => vi.clearAllMocks());
 
 function mount() { render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><CloudflareConnect /></QueryClientProvider>); }

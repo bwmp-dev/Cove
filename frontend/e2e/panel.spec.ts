@@ -47,6 +47,12 @@ function editorText(editor: Locator) {
   return editor.evaluate((element) => Array.from(element.querySelectorAll(".cm-line"), (line) => line.textContent).join("\n"));
 }
 
+async function openResourceSection(page: Page, group: "Manage" | "Configure" | "Deployment", name: string) {
+  const sections = page.getByRole("navigation", { name: "Resource sections" });
+  await sections.getByText(group, { exact: true }).click();
+  await sections.getByRole("link", { name, exact: true }).click();
+}
+
 async function signIn(page: Page, secret = password, email = "") {
 	await expect(page).toHaveURL(/\/login(?:[?#]|$)/);
   if (email) await page.getByLabel("Email", { exact: true }).fill(email);
@@ -78,6 +84,9 @@ async function createProject(page: Page, name: string) {
   const { id } = (await (await created).json()) as { id: string };
   await expect(page).toHaveURL(new RegExp(`/projects/${id}/environments/[^/?#]+$`));
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  const production = page.getByRole("navigation", { name: "Project sections" }).getByRole("link", { name: /production/ });
+  await expect(production).toBeVisible();
+  await expect(production).toHaveAttribute("aria-current", "page");
 }
 
 // Reads the resource's application containers from the Docker host the real worker manages.
@@ -127,10 +136,14 @@ function routedResponses(hostname: string, count: number) {
 
 async function createResource(page: Page, name: string) {
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-  await page.getByRole("button", { name: "Custom Compose or Git" }).click();
-  await page.getByLabel("Name", { exact: true }).fill(name);
-  await chooseOption(page.getByLabel("Node", { exact: true }), { label: "ready-browser-worker" });
+  await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Compose file", { exact: true }).fill(compose(name));
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   return page.url();
@@ -273,6 +286,7 @@ test("real session, enrollment, responsive navigation and logout", async ({ page
   await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.getByRole("link", { name: "browser-test-worker", exact: true }).click();
+  await page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Manage" }).click();
   await page.getByRole("button", { name: "Delete node", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete node", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Nodes", exact: true })).toBeVisible();
@@ -289,6 +303,7 @@ test("custom proxy configuration validates, applies and removes without a restar
   await page.goto("/nodes");
   await signIn(page);
   await page.getByRole("link", { name: "ready-browser-worker", exact: true }).click();
+  await page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Manage" }).click();
   await page.getByRole("link", { name: "Manage proxy configuration", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Proxy configuration", exact: true })).toBeVisible();
   const before = execFileSync("docker", ["inspect", "--format", "{{.Id}}|{{.State.StartedAt}}", "cove-ingress"], { encoding: "utf8" });
@@ -319,6 +334,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await expect(breadcrumb.getByRole("link", { name: "production", exact: true })).toBeVisible();
 
   const sections = page.getByRole("navigation", { name: "Resource sections" });
+  await sections.getByText("Configure", { exact: true }).click();
   await sections.getByRole("link", { name: "Resource limits", exact: true }).click();
   const limits = page.getByRole("region", { name: "Resource limits", exact: true });
   await limits.getByRole("button", { name: "Add service limit", exact: true }).click();
@@ -330,6 +346,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await page.reload();
   await expect(limits.getByLabel("CPU cores", { exact: true })).toHaveValue("0.5");
   await capture(page, testInfo, "resource-limits");
+  await sections.getByText("Configure", { exact: true }).click();
   await sections.getByRole("link", { name: "Networking", exact: true }).click();
   const networks = page.getByRole("region", { name: "Private networks" });
   await networks.getByLabel("New network name", { exact: true }).fill("Browser private network");
@@ -348,6 +365,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await capture(page, testInfo, "resource");
 
   // Unsaved section edits are guarded and can be discarded or saved in place.
+  await sections.getByText("Configure", { exact: true }).click();
   await sections.getByRole("link", { name: "General", exact: true }).click();
   const general = page.getByRole("region", { name: "General" });
   await general.getByLabel("Name", { exact: true }).fill("browser-service-renamed");
@@ -362,6 +380,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await expect(general.getByRole("button", { name: "Save changes", exact: true })).toBeDisabled();
   await capture(page, testInfo, "resource-general");
 
+  await sections.getByText("Deployment", { exact: true }).click();
   await sections.getByRole("link", { name: "Preflight", exact: true }).click();
   const preflight = page.getByRole("region", { name: "Deployment preflight", exact: true });
   const beforePreflight = containers(resourceURL);
@@ -370,26 +389,30 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await expect(preflight.getByText("Runtime: Review", { exact: true })).toBeVisible({ timeout: 60_000 });
   expect(containers(resourceURL)).toBe(beforePreflight);
   await capture(page, testInfo, "preflight");
+  await sections.getByText("Deployment", { exact: true }).click();
   await sections.getByRole("link", { name: "Change history", exact: true }).click();
   const history = page.getByRole("region", { name: "Change history", exact: true });
   await expect(history.getByText("Configuration updated", { exact: true }).first()).toBeVisible();
   await history.locator("summary").filter({ hasText: /^limits$/ }).first().click();
   await expect(history.getByText("After", { exact: true }).first()).toBeVisible();
   await capture(page, testInfo, "configuration-history");
+  await sections.getByText("Configure", { exact: true }).click();
   await sections.getByRole("link", { name: "Source", exact: true }).click();
   const source = page.getByRole("region", { name: "Source", exact: true });
   const originalCompose = await editorText(source.getByLabel("Compose file", { exact: true }));
   await source.getByRole("radio", { name: "Git repository" }).check();
   await source.getByLabel("Repository URL", { exact: true }).fill("https://github.com/example/app");
   await source.getByRole("textbox", { name: /^Watch paths/ }).fill("src/**\n!**/*.test.ts");
-  await source.getByRole("button", { name: "Save changes", exact: true }).click();
+  await source.getByRole("button", { name: "Review changes", exact: true }).click();
+  await page.getByRole("button", { name: "Save source", exact: true }).click();
   await expect(source.getByText("Unsaved changes", { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(source.getByRole("textbox", { name: /^Watch paths/ })).toHaveValue("src/**\n!**/*.test.ts");
   await capture(page, testInfo, "watch-paths");
   await source.getByRole("radio", { name: "Manage in Cove" }).check();
   await source.getByLabel("Compose file", { exact: true }).fill(originalCompose);
-  await source.getByRole("button", { name: "Save changes", exact: true }).click();
+  await source.getByRole("button", { name: "Review changes", exact: true }).click();
+  await page.getByRole("button", { name: "Save source", exact: true }).click();
   await expect(source.getByText("Unsaved changes", { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(source.getByRole("radio", { name: "Manage in Cove" })).toBeChecked();
@@ -403,12 +426,14 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await expect(source.getByRole("textbox", { name: /^Watch paths/ })).toHaveValue("src/**\n!**/*.test.ts");
   await source.getByRole("radio", { name: /^Compose file/ }).check();
   await source.getByLabel("Compose file", { exact: true }).fill(originalCompose);
-  await source.getByRole("button", { name: "Save changes", exact: true }).click();
+  await source.getByRole("button", { name: "Review changes", exact: true }).click();
+  await page.getByRole("button", { name: "Save source", exact: true }).click();
   await expect(source.getByText("Unsaved changes", { exact: true })).toHaveCount(0);
 
   // Adding a route to the running service applies it live without recreating or restarting containers.
   const running = containers(resourceURL);
   expect(running).toMatch(/\|running\|$/);
+  await sections.getByText("Configure", { exact: true }).click();
   await sections.getByRole("link", { name: "Domains", exact: true }).click();
   const domains = page.getByRole("region", { name: "Domains" });
   await domains.getByRole("button", { name: "Add route", exact: true }).click();
@@ -429,7 +454,12 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await expect(domains.getByLabel("Hostname", { exact: true })).toHaveValue(hostname);
 
   await breadcrumb.getByRole("link", { name: "Browser project", exact: true }).click();
-  await expect(page.getByRole("list", { name: "Environments in Browser project" }).getByRole("link", { name: /production/ })).toBeVisible();
+  const matrix = page.getByRole("table", { name: "Resources in Browser project by environment" });
+  await expect(matrix.getByRole("link", { name: "production", exact: true })).toBeVisible();
+  const service = matrix.getByRole("button", { name: "browser-service", exact: true });
+  await service.click();
+  await expect(service).toHaveAttribute("aria-expanded", "true");
+  await expect(matrix.getByRole("listitem").getByRole("link", { name: "production", exact: true })).toHaveAttribute("href", new URL(resourceURL).pathname);
   await capture(page, testInfo, "project-browser");
   const createEnvironment = async (environment: string) => {
     await page.getByRole("button", { name: "New environment", exact: true }).click();
@@ -503,7 +533,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await expect(blockedReview.getByRole("button", { name: "Move resource", exact: true })).toHaveCount(0);
   await blockedReview.getByRole("button", { name: "Close", exact: true }).click();
   await expect(blockedReview).toHaveCount(0);
-  await sections.getByRole("link", { name: "Networking", exact: true }).click();
+  await openResourceSection(page, "Configure", "Networking");
   await networks.getByRole("button", { name: "Remove connection 1", exact: true }).click();
   await networks.getByRole("button", { name: "Save connections", exact: true }).click();
   await expect(networks.getByText("Connections saved", { exact: true })).toBeVisible();
@@ -529,7 +559,10 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await moveResource("Browser project / Project resources");
   await expect(breadcrumb.getByRole("link", { name: "production", exact: true })).toHaveCount(0);
   await breadcrumb.getByRole("link", { name: "Browser project", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Project resources", exact: true }).getByRole("link", { name: "browser-service", exact: true })).toBeVisible();
+  const shared = page.getByRole("region", { name: "Project resources", exact: true });
+  await expect(shared.getByRole("link", { name: "browser-service", exact: true })).toBeVisible();
+  await shared.getByRole("button", { name: "Inspect browser-service", exact: true }).click();
+  await expect(shared.getByRole("link", { name: "Open resource", exact: true })).toHaveAttribute("href", new URL(resourceURL).pathname);
   await capture(page, testInfo, "project-resources");
   await moveResource("Browser project / Acceptance");
   await expect(breadcrumb.getByRole("link", { name: "Acceptance", exact: true })).toBeVisible();
@@ -538,6 +571,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await page.goto(resourceURL);
   await deployFromHeader(page);
 
+  await page.getByRole("navigation", { name: "Resource sections" }).getByText("Manage", { exact: true }).click();
   await page.getByRole("link", { name: "Backups", exact: true }).click();
   await page.getByRole("button", { name: "Configure backups", exact: true }).click();
   await page.getByLabel("Encryption password", { exact: true }).fill("browser-backup-password-fixture");
@@ -550,17 +584,19 @@ test("project, environment and resource lifecycle through the real worker", asyn
 
   await page.getByRole("link", { name: "Operations", exact: true }).filter({ visible: true }).last().click();
   // Operations are listed newest first, so this row is the deploy started after the moves.
-  const currentDeploy = page.getByRole("table", { name: "Operations for browser-service", exact: true }).getByRole("row")
-    .filter({ has: page.getByRole("link", { name: "Deploy", exact: true }) }).first();
+  const currentDeploy = page.getByRole("region", { name: "Operation history" }).getByRole("button", { name: /^Deploy / }).first();
   await expect(currentDeploy.getByText("Succeeded", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await currentDeploy.getByRole("link", { name: "Deploy", exact: true }).click();
+  await currentDeploy.click();
+  await page.getByRole("link", { name: "View full operation" }).click();
   await page.getByRole("button", { name: "Roll back to this release" }).click();
   await page.getByRole("button", { name: "Roll back", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Rollback browser-service", exact: true })).toBeVisible();
   await expect(page.getByText("Succeeded", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
   await page.goto("/tokens");
-  const createResourceToken = page.getByRole("region", { name: "Create resource token", exact: true });
+  await page.getByRole("button", { name: "Resource tokens", exact: true }).click();
+  await page.getByRole("button", { name: "Create resource token", exact: true }).click();
+  const createResourceToken = page.getByRole("dialog", { name: "Create resource token", exact: true });
   const resourceTokens = page.getByRole("region", { name: "Resource tokens", exact: true });
   await createResourceToken.getByLabel("Name", { exact: true }).fill("browser-reader");
   await chooseOption(createResourceToken.getByLabel("Resource", { exact: true }), { label: "browser-service" });
@@ -573,9 +609,8 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await expect(resourceTokens.getByText("No resource tokens created.", { exact: true })).toBeVisible();
 
   await page.goto(resourceURL + "/settings");
-  await page.getByRole("button", { name: "Delete resource", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete resource", exact: true }).click();
-  await expect(page.getByText("Stop the workload and resolve worker errors before deleting", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete resource", exact: true })).toBeDisabled();
+  await expect(page.getByText("Stop browser-service before deleting it", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop", exact: true }).click();
   await page.getByRole("link", { name: "Overview", exact: true }).click();
@@ -586,6 +621,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   // Removing the route from the stopped service updates the proxy only; the service stays stopped.
   const stopped = containers(resourceURL);
   expect(stopped).toMatch(/\|exited\|routed$/);
+  await sections.getByText("Configure", { exact: true }).click();
   await sections.getByRole("link", { name: "Domains", exact: true }).click();
   await expect(domains.getByText("This resource is stopped", { exact: true })).toBeVisible();
   await domains.getByRole("button", { name: `Remove route ${hostname}`, exact: true }).click();
@@ -594,7 +630,7 @@ test("project, environment and resource lifecycle through the real worker", asyn
   expect(containers(resourceURL)).toBe(stopped);
   expect(proxyRouters()).not.toContain(hostname);
   await expect(page.getByText("Manually stopped, automatic deployments paused", { exact: true })).toBeVisible();
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Settings", exact: true }).click();
+  await openResourceSection(page, "Manage", "Settings");
   await page.getByRole("button", { name: "Delete resource", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete resource", exact: true }).click();
   await expect(page.getByRole("heading", { name: "All resources", exact: true })).toBeVisible();
@@ -610,7 +646,8 @@ test("invited member signs up with scoped access while teams stay isolated", asy
   await createResource(page, "scoped-service");
 
   await page.goto("/team");
-  const invite = page.getByRole("region", { name: "Invite someone" });
+  await page.getByRole("button", { name: "Invite member" }).click();
+  const invite = page.getByRole("dialog", { name: "Invite member" });
   await invite.getByLabel("Email", { exact: true }).fill("member@example.test");
   await invite.getByRole("button", { name: "Add grant", exact: true }).click();
   await chooseOption(invite.getByLabel("Scope", { exact: true }), { label: "Scoped project / production" });
@@ -658,16 +695,23 @@ test("invited member signs up with scoped access while teams stay isolated", asy
   await expect(member.getByRole("link", { name: "Settings", exact: true })).toHaveCount(0);
   await expect(member.getByRole("link", { name: "Audit log", exact: true })).toHaveCount(0);
 
-  await member.getByRole("link", { name: /production/ }).first().click();
-  await member.getByRole("link", { name: "scoped-service", exact: true }).click();
+  await member.getByRole("button", { name: "Inspect Scoped project", exact: true }).click();
+  await member.getByRole("list", { name: "Environments in Scoped project" }).getByRole("link", { name: /production/ }).click();
+  const scoped = member.getByRole("region", { name: "Resources in production", exact: true });
+  await expect(scoped.getByRole("link", { name: "scoped-service", exact: true })).toBeVisible();
+  await scoped.getByRole("button", { name: "Inspect scoped-service", exact: true }).click();
+  await scoped.getByRole("link", { name: "Open resource", exact: true }).click();
   await expect(member.getByRole("heading", { name: "scoped-service", exact: true })).toBeVisible();
   await expect(member.getByRole("button", { name: "Deploy", exact: true })).toHaveCount(0);
   const memberSections = member.getByRole("navigation", { name: "Resource sections" });
+  await memberSections.getByText("Configure", { exact: true }).click();
   await memberSections.getByRole("link", { name: "General", exact: true }).click();
   await expect(member.getByText("View only", { exact: true })).toBeVisible();
   await expect(member.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  await memberSections.getByText("Configure", { exact: true }).click();
   await memberSections.getByRole("link", { name: "Domains", exact: true }).click();
   await expect(member.getByRole("button", { name: "Add route" })).toHaveCount(0);
+  await memberSections.getByText("Manage", { exact: true }).click();
   await memberSections.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(member.getByText("Settings need editor access")).toBeVisible();
   await capture(member, testInfo, "member-resource");
@@ -686,6 +730,7 @@ test("invited member signs up with scoped access while teams stay isolated", asy
   await expect(page.getByRole("button", { name: "Open registration", exact: true })).toBeDisabled();
   await expect(page.getByText("Registration needs email delivery")).toBeVisible();
   await page.goto("/integrations");
+  await page.getByRole("button", { name: "GitHub", exact: true }).click();
   await page.getByLabel("App name", { exact: true }).fill("Cove browser fixture");
   await page.getByLabel("Owning organization").fill("example");
   await page.getByRole("button", { name: "Prepare GitHub App", exact: true }).click();
@@ -693,6 +738,7 @@ test("invited member signs up with scoped access while teams stay isolated", asy
   await expect(page.locator('form[action^="https://github.com/organizations/example/settings/apps/new"]')).toHaveCount(1);
   await capture(page, testInfo, "github-app-setup");
   await page.goto("/users");
+  await page.getByRole("button", { name: "Manage member@example.test", exact: true }).click();
   await page.getByRole("button", { name: "Disable member@example.test", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Disable user", exact: true }).click();
   await expect(page.getByRole("button", { name: "Enable member@example.test", exact: true })).toBeVisible();
@@ -710,7 +756,7 @@ test("infrastructure pages, encrypted connection settings and real node terminal
   await capture(page, testInfo, "dashboard");
   await page.goto("/registries");
   await page.getByRole("button", { name: "Add registry", exact: true }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Acceptance registry");
+  await page.getByRole("dialog", { name: "Add registry" }).getByLabel("Name", { exact: true }).fill("Acceptance registry");
   await page.getByLabel("Registry host", { exact: true }).fill("ghcr.io");
   await page.getByLabel("Username", { exact: true }).fill("fixture");
   await page.getByLabel("Password or access token", { exact: true }).fill("fixture-secret");
@@ -762,7 +808,7 @@ test("private networking, logical backup policy and ordered migration deployment
   const projectURL = page.url();
   const resourceURL = await createResource(page, "ordered-app");
   const resourceId = new URL(resourceURL).pathname.split("/")[2];
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Networking", exact: true }).click();
+  await openResourceSection(page, "Configure", "Networking");
   const privateAccess = page.getByRole("region", { name: "Tailscale", exact: true });
   await privateAccess.getByLabel("Enable Tailscale private access").check();
   await privateAccess.getByLabel("Compose service", { exact: true }).fill("app");
@@ -778,7 +824,7 @@ test("private networking, logical backup policy and ordered migration deployment
   const disabled = page.waitForResponse(response => response.url().endsWith("/private-network") && response.request().method() === "PUT");
   await privateAccess.getByRole("button", { name: "Save private access" }).click();
   expect((await disabled).status()).toBe(200);
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   await page.getByRole("button", { name: "Configure backups" }).click();
   await chooseOption(page.getByLabel("Backup method"), "postgresql");
   await page.getByLabel("Database Compose service").fill("app");
@@ -791,12 +837,16 @@ test("private networking, logical backup policy and ordered migration deployment
   expect(await backup.json()).toMatchObject({ backup: { database: { engine: "postgresql" } } });
   await page.goto(projectURL);
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-  await page.getByRole("button", { name: "Custom Compose or Git" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("ordered-migration");
-  await chooseOption(page.getByLabel("Node", { exact: true }), { label: "ready-browser-worker" });
+  await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("radio", { name: /^Job/ }).check();
   await page.getByLabel("Job service", { exact: true }).fill("migrate");
   await page.getByLabel("Compose file", { exact: true }).fill("services:\n  migrate:\n    image: busybox:1.37\n    command: [sh, -c, 'echo migration-complete']\n");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("ordered-migration");
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name: "ordered-migration", exact: true })).toBeVisible();
   const jobId = new URL(page.url()).pathname.split("/")[2];
@@ -828,6 +878,7 @@ test("private networking, logical backup policy and ordered migration deployment
   const removed = await page.request.delete(`/api/workloads/${jobId}`, { headers: { Origin: new URL(page.url()).origin } });
   expect(removed.status()).toBe(200);
   await page.goto("/integrations");
+  await page.getByRole("button", { name: "Cloudflare", exact: true }).click();
   await page.getByText("Advanced: connect a zone manually", { exact: true }).click();
   await page.getByRole("button", { name: "Connect Cloudflare zone" }).click();
   await expect(page.getByLabel("Cloudflare zone ID")).toBeVisible();
@@ -879,7 +930,7 @@ test("restore drills verify copied volume data without restarting the resource",
   expect((await page.request.put(`/api/workloads/${id}`, { headers: { Origin: new URL(url).origin }, data: { name: config.name, node_id: config.node_id, kind: "service", compose: yaml } })).status()).toBe(200);
   await deployFromHeader(page);
   await expect(page.getByText("Succeeded", { exact: true }).first()).toBeVisible({ timeout: 180_000 });
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   await page.getByRole("button", { name: "Configure backups", exact: true }).click();
   await page.getByLabel("Encryption password", { exact: true }).fill("fixture-restore-drill-password");
   await page.getByLabel("Restore verification interval (hours)", { exact: true }).fill("24");
@@ -940,7 +991,7 @@ test("filesystem snapshot check and backup fall back to the stopped method on an
   await deployFromHeader(page);
   await expect(page.getByText("Succeeded", { exact: true }).first()).toBeVisible({ timeout: 180_000 });
 
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   await page.getByRole("button", { name: "Configure backups", exact: true }).click();
   await page.getByRole("switch", { name: "Use filesystem snapshots" }).check({ force: true });
   const space = page.getByLabel("LVM snapshot space (MiB)", { exact: true });
@@ -1012,7 +1063,7 @@ test("Redis complete-instance backups verify, restore in place and restore as a 
   expect(redis("SET", "marker", "original")).toBe("OK");
   expect(redis("-n", "3", "SET", "other-db", "kept")).toBe("OK");
 
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   await page.getByRole("button", { name: "Configure backups", exact: true }).click();
   await chooseOption(page.getByLabel("Backup method"), "redis");
   await expect(page.getByLabel("Database name", { exact: true })).toHaveCount(0);
@@ -1041,7 +1092,8 @@ test("Redis complete-instance backups verify, restore in place and restore as a 
   await page.getByRole("button", { name: "Back up now", exact: true }).click();
   await finished("backup", before);
   await expect(page.getByText("Redis complete instance", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/Database restore verified/)).toBeVisible();
+  // A snapshot can appear before verification finishes. Idle backup lists refresh every 15 seconds.
+  await expect(page.getByText(/Database restore verified/)).toBeVisible({ timeout: 30_000 });
   const backups = await (await page.request.get(`/api/workloads/${id}/backups`)).json() as { backups: { verification?: string; database?: { engine: string; name: string } }[] };
   expect(backups.backups[0]).toMatchObject({ verification: "database", database: { engine: "redis", name: "all" } });
   await capture(page, testInfo, "redis-backups");
@@ -1052,6 +1104,8 @@ test("Redis complete-instance backups verify, restore in place and restore as a 
   await page.getByRole("button", { name: "Restore", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Restore Redis complete instance?" });
   await expect(confirm.getByText(/pauses this resource's containers/)).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Restore data", exact: true })).toBeDisabled();
+  await confirm.getByLabel(`Type ${config.name} to confirm`, { exact: true }).fill(config.name);
   await capture(page, testInfo, "redis-restore-confirm");
   before = await seen();
   await confirm.getByRole("button", { name: "Restore data", exact: true }).click();
@@ -1062,7 +1116,7 @@ test("Redis complete-instance backups verify, restore in place and restore as a 
   expect(redisAfter("-n", "3", "GET", "other-db")).toBe("kept");
 
   await page.goto(url);
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   await page.getByRole("button", { name: "Restore as new resource", exact: true }).first().click();
   const copy = page.getByRole("dialog", { name: "Restore as a separate resource" });
   await expect(copy.getByText(/The complete Redis instance snapshot is restored into the database service/)).toBeVisible();
@@ -1155,7 +1209,7 @@ test("PostgreSQL point-in-time recovery captures WAL and restores a chosen time 
   interface Base { id: string; created_at: string; available_to?: string }
   const pitr = async () => await (await page.request.get(`/api/workloads/${id}/pitr`)).json() as { configured: boolean; status: { state: string; bases: Base[] | null } | null };
 
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   const section = page.getByRole("region", { name: "PostgreSQL point-in-time recovery" });
   await expect(section.getByText("Save a backup policy first", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Configure backups", exact: true }).click();
@@ -1279,7 +1333,7 @@ test("PostgreSQL point-in-time recovery captures WAL and restores a chosen time 
   expect(execFileSync("docker", ["exec", "-e", `PGPASSWORD=${credentials.password}`, copyContainer, "psql", "-h", "127.0.0.1", "-U", credentials.username, "-d", "postgres", "-Atc", "SELECT current_user"], { encoding: "utf8" }).trim()).toBe(credentials.username);
 
   await page.goto(url);
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   await expect(section.getByRole("button", { name: "Delete PITR history", exact: true })).toBeEnabled({ timeout: 60_000 });
   before = await seen();
   await section.getByRole("button", { name: "Delete PITR history", exact: true }).click();
@@ -1309,7 +1363,7 @@ test("resource bindings, hooks and promotion keep target configuration", async (
   const targetURL = await createResource(page, "promotion-target");
   const targetID = new URL(targetURL).pathname.split("/")[2];
   const target = await (await page.request.get(`/api/workloads/${targetID}`)).json() as { name: string; node_id: string };
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Environment variables", exact: true }).click();
+  await openResourceSection(page, "Configure", "Environment variables");
   await page.getByLabel("Binding name", { exact: true }).fill("SOURCE_MODE");
   await chooseOption(page.getByLabel("Source resource", { exact: true }), sourceID ?? "");
   await chooseOption(page.getByLabel("Source variable", { exact: true }), "MODE");
@@ -1321,13 +1375,14 @@ test("resource bindings, hooks and promotion keep target configuration", async (
   await page.goto(`${targetURL}/hooks`);
   await expect(page.getByLabel("Pre-deployment command", { exact: true })).toHaveValue("echo pre > /data/hook-before");
   await capture(page, testInfo, "deployment-hooks");
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Promote release", exact: true }).click();
+  await openResourceSection(page, "Deployment", "Promote release");
   await chooseOption(page.getByLabel("Source resource", { exact: true }), sourceID ?? "");
   await page.getByLabel("Source release", { exact: true }).click();
   await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(2);
   await page.getByLabel("Source release", { exact: true }).press("Escape");
   await chooseOption(page.getByLabel("Source release", { exact: true }), { index: 1 });
   await capture(page, testInfo, "promotion");
+  await page.getByRole("button", { name: "Review promotion", exact: true }).click();
   await page.getByRole("button", { name: "Promote release", exact: true }).click();
   await page.getByRole("link", { name: "View deployment", exact: true }).click();
   await expect(page.getByText("Succeeded", { exact: true }).first()).toBeVisible({ timeout: 90_000 });
@@ -1357,7 +1412,7 @@ test("file secrets, build rotation and deployment approval", async ({ page }, te
     build:
       context: .
       dockerfile_inline: |
-        FROM busybox:1.37
+        FROM mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
         RUN --mount=type=secret,id=token test -s /run/secrets/token && sha256sum /run/secrets/token | cut -d ' ' -f 1 > /built-checksum
     command: [sh, -c, 'sleep 3600']
     healthcheck:
@@ -1440,7 +1495,9 @@ test("temporary SSH access reaches one service and revocation closes it", async 
   await deployFromHeader(page);
   await expect(page.getByText("Succeeded", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
   // This fixture's worker is containerized; attach it to emulate the real host's bridge reachability.
-  execFileSync("docker", ["network", "connect", `cove-${id}_default`, process.env.COVE_BROWSER_WORKER ?? ""]);
+  const worker = process.env.COVE_BROWSER_WORKER ?? "";
+  if (!/^cove-browser-[a-f0-9]+-worker$/.test(worker)) throw new Error("Isolated browser worker required");
+  execFileSync("docker", ["network", "connect", `cove-${id}_default`, worker]);
   const directory = mkdtempSync(join(tmpdir(), "cove-tunnel-"));
   const identity = join(directory, "key");
   let child: ReturnType<typeof spawn> | undefined;
@@ -1463,7 +1520,11 @@ test("temporary SSH access reaches one service and revocation closes it", async 
     if (!address || typeof address === "string") throw new Error("No local fixture port");
     const localPort = address.port;
     await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
-    child = spawn(process.env.COVE_BROWSER_CLIENT ?? "", ["connect", "--host", "127.0.0.1", "--ssh-port", process.env.COVE_BROWSER_SSH_PORT ?? "", "--local-port", String(localPort), "--identity", identity, "--host-key", lease.host_key.trim(), "--expires", lease.expires_at]);
+    // The listener test restarts this worker, which can reassign its ephemeral host port.
+    const binding = execFileSync("docker", ["port", worker, "22/tcp"], { encoding: "utf8" }).trim();
+    const sshPort = /^127\.0\.0\.1:(\d+)$/.exec(binding)?.[1];
+    if (!sshPort) throw new Error("Expected a loopback-only worker SSH binding");
+    child = spawn(process.env.COVE_BROWSER_CLIENT ?? "", ["connect", "--host", "127.0.0.1", "--ssh-port", sshPort, "--local-port", String(localPort), "--identity", identity, "--host-key", lease.host_key.trim(), "--expires", lease.expires_at]);
     child.stderr?.on("data", (data: Buffer) => { diagnostics += data.toString(); });
     await expect.poll(async () => {
       try { return await (await fetch(`http://127.0.0.1:${localPort}`, { signal: AbortSignal.timeout(2000) })).text(); } catch { return diagnostics; }
@@ -1479,7 +1540,7 @@ test("temporary SSH access reaches one service and revocation closes it", async 
       await new Promise<void>(resolve => child?.once("exit", () => resolve()));
     }
     rmSync(directory, { recursive: true, force: true });
-    execFileSync("docker", ["network", "disconnect", `cove-${id}_default`, process.env.COVE_BROWSER_WORKER ?? ""]);
+    execFileSync("docker", ["network", "disconnect", `cove-${id}_default`, worker]);
   }
 });
 
@@ -1807,12 +1868,16 @@ test("scheduled job execution reports results, enforces the timeout and runs now
   // pull_policy never keeps every run on the busybox image the harness already loaded.
   const jobCompose = (command: string) => `services:\n  task:\n    image: busybox:1.37\n    pull_policy: never\n    command: [sh, -c, '${command}']\n`;
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-  await page.getByRole("button", { name: "Custom Compose or Git" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("job-execution");
-  await chooseOption(page.getByLabel("Node", { exact: true }), { label: "ready-browser-worker" });
+  await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("radio", { name: /^Job/ }).check();
   await page.getByLabel("Job service", { exact: true }).fill("task");
   await page.getByLabel("Compose file", { exact: true }).fill(jobCompose(`echo ${marker}-stdout; echo ${marker}-stderr >&2`));
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("job-execution");
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name: "job-execution", exact: true })).toBeVisible();
   const url = page.url();
@@ -1917,8 +1982,10 @@ test("preview settings keep preview variables separate and fit mobile", async ({
   const resource = await (await page.request.get(`/api/workloads/${id}`)).json() as { name: string; node_id: string };
   expect((await page.request.put(`/api/workloads/${id}`, { headers: { Origin: new URL(url).origin }, data: { name: resource.name, node_id: resource.node_id, kind: "service", source: { repository: "https://github.com/example/preview-fixture.git", branch: "main", compose_path: "compose.yaml" } } })).status()).toBe(200);
   await page.goto(`${url}/previews`);
+  await page.getByRole("button", { name: "Edit preview settings", exact: true }).click();
   await page.getByLabel("Replace preview variables", { exact: true }).check();
   await page.getByLabel("Preview variables", { exact: true }).fill("PREVIEW_TOKEN=preview-fixture-only");
+  await page.getByRole("button", { name: "Review settings", exact: true }).click();
   await page.getByRole("button", { name: "Save preview settings", exact: true }).click();
   await expect(page.getByText("Preview settings saved.", { exact: true })).toBeVisible();
   await expect(page.getByText("Saved preview variables: PREVIEW_TOKEN", { exact: true })).toBeVisible();
@@ -1939,6 +2006,7 @@ test("account sessions can revoke another browser without signing out this one",
     await other.goto(`${origin}/login`);
     await signIn(other);
     await page.reload();
+    await page.getByRole("button", { name: "Sessions and history", exact: true }).click();
     const sessions = page.getByRole("region", { name: "Active sessions", exact: true });
     await expect(sessions.getByText("This browser", { exact: true })).toBeVisible();
     const remote = sessions.getByRole("listitem").filter({ hasText: "Cove session acceptance" });
@@ -1956,11 +2024,15 @@ test("environment graph creates, applies and revokes a private connection on the
   await page.goto("/projects");
   await signIn(page);
   await createProject(page, "Connection graph project");
-  await page.getByRole("navigation", { name: "Project sections" }).getByRole("link", { name: /production/ }).click();
   const environmentURL = page.url();
-  await createResource(page, "Graph API");
+  const source = new URL(await createResource(page, "Graph API")).pathname.split("/")[2];
   await page.goto(environmentURL);
-  await createResource(page, "Graph DB");
+  const target = new URL(await createResource(page, "Graph DB")).pathname.split("/")[2];
+  // Prior tests can leave unrelated links on the shared gateway.
+  const gateway = (network?: string) => execFileSync("docker", [
+    "ps", "-aq", "--filter", "name=^cove-link$", ...(network ? ["--filter", `network=${network}`] : []),
+  ], { encoding: "utf8" }).trim();
+  const sharedGateway = gateway();
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(environmentURL);
   const section = page.locator("section", { has: page.getByRole("heading", { name: "Resources in production" }) });
@@ -1980,6 +2052,13 @@ test("environment graph creates, applies and revokes a private connection on the
   const edge = section.getByRole("button", { name: /Graph API · app to Graph DB · app, graph-db.internal port 8080, Active/ });
   await expect(edge).toBeVisible({ timeout: 120_000 });
   expect(execFileSync("docker", ["inspect", "--format", "{{index .Config.Labels \"cove.managed\"}}", "cove-link"], { encoding: "utf8" }).trim()).toBe("link");
+  const networks = [source, target].map(id => execFileSync("docker", [
+    "network", "ls", "--format", "{{.Name}}", "--filter", `label=cove.link-workload=${id}`,
+  ], { encoding: "utf8" }).trim());
+  for (const network of networks) {
+    expect(network).not.toBe("");
+    expect(gateway(network)).not.toBe("");
+  }
   await edge.click();
   await expect(section.getByText("Both resources run on the same node; traffic stays on that node.", { exact: false })).toBeVisible();
   for (const width of [320, 390, 768, 1280, 1920]) {
@@ -1999,7 +2078,9 @@ test("environment graph creates, applies and revokes a private connection on the
   await page.getByRole("dialog", { name: "Remove this connection?" }).getByRole("button", { name: "Remove connection" }).click();
   await expect(list).toHaveCount(0, { timeout: 120_000 });
   await expect(section.getByText("No private connections.", { exact: false })).toBeVisible();
-  await expect.poll(() => execFileSync("docker", ["ps", "-aq", "--filter", "name=^cove-link$"], { encoding: "utf8" }).trim(), { timeout: 90_000 }).toBe("");
+  // Rollback releases retain the networks. Revocation must detach the gateway from both.
+  await expect.poll(() => networks.map(network => gateway(network)), { timeout: 90_000 }).toEqual(["", ""]);
+  if (!sharedGateway) await expect.poll(() => gateway(), { timeout: 90_000 }).toBe("");
 
   // Layout check for the documented matrix (A->DB, B->DB, B->C, D->C) with a restricted source,
   // an endpoint in another environment, a failed connection and a shared network.
@@ -2017,6 +2098,7 @@ test("environment graph creates, applies and revokes a private connection on the
   for (const width of [768, 1280, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(environmentURL);
+    await section.getByRole("button", { name: "Graph", exact: true }).click();
     await expect(section.getByRole("button", { name: "Graph", exact: true })).toHaveAttribute("aria-pressed", "true");
     await section.getByRole("button", { name: /D · app to C · app, c.internal port 5432, Error/ }).click();
     await expect(section.getByText("Broader access exists")).toBeVisible();
@@ -2070,7 +2152,7 @@ test("Redis backups download as a verified RDB, import back through the panel an
   await capture(page, testInfo, "backup-transfer-settings");
 
   await page.goto(url);
-  await page.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Backups", exact: true }).click();
+  await openResourceSection(page, "Manage", "Backups");
   await page.getByRole("button", { name: "Configure backups", exact: true }).click();
   await chooseOption(page.getByLabel("Backup method"), "redis");
   await page.getByLabel("Database Compose service", { exact: true }).fill("cache");
@@ -2141,6 +2223,8 @@ test("Redis backups download as a verified RDB, import back through the panel an
     await dialog.getByRole("button", { name: "Restore this backup…", exact: true }).click();
     const confirm = page.getByRole("dialog", { name: "Restore Redis complete instance?" });
     await expect(confirm.getByText(/saves a safety backup/)).toBeVisible();
+    await expect(confirm.getByRole("button", { name: "Restore data", exact: true })).toBeDisabled();
+    await confirm.getByLabel(`Type ${config.name} to confirm`, { exact: true }).fill(config.name);
     before = await seen();
     const restoreRequest = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith(`/api/workloads/${id}/operations`));
     await confirm.getByRole("button", { name: "Restore data", exact: true }).click();
@@ -2187,7 +2271,8 @@ test("scoped editors stream, replace and edit container files on the real worker
 
   const invite = async (email: string, role: string) => {
     await page.goto("/team");
-    const form = page.getByRole("region", { name: "Invite someone" });
+    await page.getByRole("button", { name: "Invite member", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Invite member" });
     await form.getByLabel("Email", { exact: true }).fill(email);
     await form.getByRole("button", { name: "Add grant", exact: true }).click();
     await chooseOption(form.getByLabel("Scope", { exact: true }), { label: "Files project / production" });
@@ -2214,6 +2299,7 @@ test("scoped editors stream, replace and edit container files on the real worker
   try {
     await viewer.member.goto(url);
     await expect(viewer.member.getByRole("heading", { name: "files-service", exact: true })).toBeVisible();
+    await viewer.member.getByRole("navigation", { name: "Resource sections" }).locator("summary").filter({ hasText: "Manage" }).click();
     await expect(viewer.member.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Files", exact: true })).toHaveCount(0);
     await viewer.member.goto(`${url}/files`);
     await expect(viewer.member.getByText("Read secrets and Edit configuration required", { exact: true })).toBeVisible();
@@ -2222,7 +2308,7 @@ test("scoped editors stream, replace and edit container files on the real worker
 
     const member = editor.member;
     await member.goto(url);
-    await member.getByRole("navigation", { name: "Resource sections" }).getByRole("link", { name: "Files", exact: true }).click();
+    await openResourceSection(member, "Manage", "Files");
     const files = member.getByRole("region", { name: "Files", exact: true });
     await chooseOption(files.getByLabel("Container or volume", { exact: true }), { index: 1 });
     const root = files.getByRole("list", { name: "Contents of /" });
@@ -2364,6 +2450,7 @@ test("alert observations inspect a real service and certificate and container ru
   await page.getByLabel("Enable notifications", { exact: true }).uncheck();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Alert fixture webhook", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Threshold rules", exact: true }).click();
   const rules = page.getByRole("region", { name: "Threshold rules", exact: true });
   await rules.getByRole("button", { name: "New rule", exact: true }).click();
   await rules.getByLabel("Name", { exact: true }).fill("Certificate expiring");
@@ -2441,6 +2528,7 @@ test("merged live logs, capacity before deploy, right-sizing and cost estimates 
   await expect(page.getByText(/^Inspection snapshot\. Checks compare/)).toBeVisible({ timeout: 60_000 });
 
   await page.goto(`/nodes/${resource.node_id}`);
+  await page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Connection", exact: true }).click();
   const price = page.getByRole("region", { name: "Node price", exact: true });
   await price.getByLabel("Currency", { exact: true }).fill("eur");
   await price.getByLabel("Monthly price", { exact: true }).fill("12.505");
@@ -2460,15 +2548,15 @@ test("merged live logs, capacity before deploy, right-sizing and cost estimates 
 });
 
 test("every page adapts to phone tablet laptop and wide desktop", async ({ page, browser }, testInfo) => {
-  test.setTimeout(300_000);
+  test.setTimeout(600_000);
   await page.goto("/projects");
   await signIn(page);
   await createProject(page, "Responsive audit project");
   const projectURL = `/projects/${new URL(page.url()).pathname.split("/")[2]}`;
   const resourceURL = new URL(await createResource(page, "Responsive audit resource")).pathname.replace(/\/$/, "");
   const resource = await (await page.request.get(`/api/workloads/${resourceURL.split("/")[2]}`)).json() as { node_id: string; environment_id: string };
-  const projects = await (await page.request.get("/api/projects")).json() as { id: string; environments: { id: string }[] }[];
-  const environmentID = projects.find(project => project.id === projectURL.split("/")[2])!.environments[0].id;
+  const environmentID = resource.environment_id;
+  expect(environmentID).toBeTruthy();
   await page.route("**/api/github/app", route => route.fulfill({ json: { configured: true, user_auth_configured: true, slug: "sample-app", install_url: "https://github.com/apps/sample-app/installations/new", installations: Array.from({ length: 8 }, (_, i) => ({ id: i + 1, account: `Sample-organization-${i + 1}`, team_ids: ["default"], can_manage: true, shared_with_current_team: true })) } }));
   await page.route("**/api/cloudflare/connections", route => route.fulfill({ json: [{ id: "sample-connection", name: "Sample Cloudflare account", kind: "token" }] }));
   await page.route("**/api/cloudflare/connections/sample-connection/zones", route => route.fulfill({ json: [{ id: "a".repeat(32), name: "example.com" }, { id: "b".repeat(32), name: "a-long-domain-name-for-responsive-testing.example.net" }] }));
@@ -2493,7 +2581,16 @@ test("every page adapts to phone tablet laptop and wide desktop", async ({ page,
       expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width}`).toBeLessThanOrEqual(width);
       await page.screenshot({ path: testInfo.outputPath(`responsive-${path.replaceAll("/", "_")}-${width}.png`), fullPage: true });
       if (path === "/operations" || path === "/resources/new") {
-        const control = page.locator("main").getByRole("combobox").first();
+        if (path === "/resources/new") {
+          await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+          await page.getByRole("button", { name: "Continue", exact: true }).click();
+          await page.getByLabel("Compose file", { exact: true }).fill(compose("responsive"));
+          await page.getByRole("button", { name: "Continue", exact: true }).click();
+        }
+        if (path === "/resources/new") await expect(page.getByRole("heading", { name: "Place the resource" })).toBeFocused();
+        const control = path === "/resources/new"
+          ? page.getByRole("combobox", { name: "Project and environment", exact: true })
+          : page.locator("main").getByRole("combobox").first();
         await control.focus();
         await control.press("ArrowDown");
         const list = page.getByRole("listbox");
@@ -2509,29 +2606,27 @@ test("every page adapts to phone tablet laptop and wide desktop", async ({ page,
         await expect(control).toBeFocused();
       }
       if (path === "/integrations") {
+        const views = page.getByRole("group", { name: "Integration view" });
+        await expect(page.getByRole("region", { name: "Provider status" })).toBeVisible();
+        await views.getByRole("button", { name: "GitHub", exact: true }).click();
         await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(1);
         await page.getByLabel("Sample-organization-1: Default team", { exact: true }).uncheck();
         await expect(page.getByText("Unsaved assignment", { exact: true })).toBeVisible();
         await page.getByRole("button", { name: "Discard changes", exact: true }).click();
         await expect(page.getByLabel("Sample-organization-1: Default team", { exact: true })).toBeChecked();
         const github = await page.getByRole("region", { name: "GitHub App", exact: true }).boundingBox();
-        const gitProviders = await page.getByRole("region", { name: "Git providers", exact: true }).boundingBox();
-        const secretProviders = await page.getByRole("region", { name: "Secret providers", exact: true }).boundingBox();
+        for (const provider of ["Git providers", "Secret providers"]) {
+          await views.getByRole("button", { name: provider, exact: true }).click();
+          const section = page.getByRole("region", { name: provider, exact: true });
+          await expect(section).toBeVisible();
+          expect((await section.boundingBox())!.width).toBeCloseTo(github!.width, 0);
+          await expectNoHorizontalScroll(page);
+        }
+        await views.getByRole("button", { name: "Cloudflare", exact: true }).click();
+        await expect(page.getByRole("region", { name: "GitHub App", exact: true })).toHaveCount(0);
         const cloudflare = await page.getByRole("region", { name: "Cloudflare DNS", exact: true }).boundingBox();
-        if (width === 1920) {
-          // Two columns in source order: GitHub App | Git providers, then Secret providers | Cloudflare DNS.
-          expect(gitProviders!.x).toBeGreaterThan(github!.x + github!.width);
-          expect(Math.abs(gitProviders!.y - github!.y)).toBeLessThan(2);
-          expect(Math.abs(secretProviders!.x - github!.x)).toBeLessThan(2);
-          expect(secretProviders!.y).toBeGreaterThan(github!.y + github!.height);
-          expect(Math.abs(cloudflare!.x - gitProviders!.x)).toBeLessThan(2);
-          expect(cloudflare!.x).toBeGreaterThan(secretProviders!.x + secretProviders!.width);
-          expect(Math.abs(cloudflare!.y - secretProviders!.y)).toBeLessThan(2);
-        }
-        if (width <= 768) {
-          await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
-          expect(cloudflare!.y).toBeGreaterThan(github!.y);
-        }
+        expect(cloudflare!.width).toBeCloseTo(github!.width, 0);
+        if (width <= 768) await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
         await page.getByRole("button", { name: "Choose domains", exact: true }).click();
         await expect(page.getByLabel("example.com", { exact: true })).toBeVisible();
         await expectNoHorizontalScroll(page);
@@ -2622,6 +2717,8 @@ test("SSH bastion lifecycle, pinned host alerts and worker key rotation on the r
   await page.getByRole("link", { name: "ready-browser-worker", exact: true }).click();
   const nodeId = new URL(page.url()).pathname.split("/")[2] ?? "";
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(nodeId)) throw new Error("Unexpected node URL");
+  const connection = page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Connection", exact: true });
+  await connection.click();
   const ssh = page.getByRole("region", { name: "SSH connection" });
   await chooseOption(ssh.getByLabel("Connect through", { exact: true }), saved.id);
   await expect(ssh.getByText(/must permit forwarding to worker:22/)).toBeVisible();
@@ -2641,6 +2738,7 @@ test("SSH bastion lifecycle, pinned host alerts and worker key rotation on the r
 
   // Back to the direct route; the real worker must verify with its unchanged pin.
   await page.getByRole("link", { name: "ready-browser-worker", exact: true }).click();
+  await connection.click();
   await chooseOption(ssh.getByLabel("Connect through", { exact: true }), "");
   await ssh.getByRole("button", { name: "Save route", exact: true }).click();
   await expect(ssh.getByText("Route saved", { exact: true })).toBeVisible();
@@ -2686,6 +2784,7 @@ test("SSH bastion lifecycle, pinned host alerts and worker key rotation on the r
     ? route.fulfill({ json: { id: "f".repeat(32), state: "switched", error: "old key removal not yet confirmed: worker unreachable", updated_at: new Date().toISOString() } })
     : route.fulfill({ status: 503, body: "identity rotation unavailable" }));
   await page.reload();
+  await connection.click();
   await expect(ssh.getByText("SSH host identity mismatch", { exact: true })).toBeVisible();
   await expect(ssh.getByText(/never accepts the key it observed/)).toBeVisible();
   await expect(ssh.getByRole("button", { name: /accept|trust|replace/i })).toHaveCount(0);
@@ -2826,6 +2925,7 @@ test("team and environment resource defaults apply at deploy and placement advic
   const origin = new URL(page.url()).origin;
   try {
     await page.goto("/team");
+    await page.getByRole("button", { name: "Nodes and quotas", exact: true }).click();
     const team = page.getByRole("region", { name: "Resource defaults", exact: true });
     await team.getByLabel(/^CPU cores/).fill("0.001");
     await team.getByRole("button", { name: "Save changes", exact: true }).click();
@@ -2852,10 +2952,15 @@ test("team and environment resource defaults apply at deploy and placement advic
     await capture(page, testInfo, "environment-resource-defaults");
 
     await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-    await page.getByRole("button", { name: "Custom Compose or Git" }).click();
+    await page.getByRole("radio", { name: /^Custom Compose or Git/ }).check();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByLabel("Compose file", { exact: true }).fill(compose("defaults-service"));
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByLabel("Name", { exact: true }).fill("defaults-service");
-    const node = page.getByLabel("Node", { exact: true });
-    await expect(node).toHaveText(/Select a node/);
+    const node = page.getByRole("radio", { name: /^ready-browser-worker/ });
+    const selectedNodes = page.getByRole("radio", { checked: true });
+    await expect(node).toBeVisible();
+    await expect(selectedNodes).toHaveCount(0);
     await page.getByLabel(/^Estimated memory \(MiB\)/).fill("32");
     // Enter inspects nodes; it must not submit the resource form.
     await page.getByLabel(/^Estimated memory \(MiB\)/).press("Enter");
@@ -2865,14 +2970,17 @@ test("team and environment resource defaults apply at deploy and placement advic
     await expect(workerRow.getByText(/^(Fits measured free capacity|Exceeds measured free capacity|Capacity unknown)$/)).toBeVisible();
     await expect(page.getByText(/no explicit CPU requirement and at least 32 MiB memory free/)).toBeVisible();
     await expect(page).toHaveURL(/\/resources\/new/);
-    await expect(node).toHaveText(/Select a node/);
+    await expect(node).toBeVisible();
+    await expect(selectedNodes).toHaveCount(0);
     await page.getByRole("button", { name: "Refresh advice", exact: true }).click();
     await expect(workerRow).toBeVisible();
-    await expect(node).toHaveText(/Select a node/);
+    await expect(node).toBeVisible();
+    await expect(selectedNodes).toHaveCount(0);
     await capture(page, testInfo, "placement-advice");
-    await chooseOption(node, { label: "ready-browser-worker" });
+    await node.check();
     await expect(workerRow.getByText("Selected", { exact: true })).toBeVisible();
-    await page.getByLabel("Compose file", { exact: true }).fill(compose("defaults-service"));
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Create resource", exact: true }).click();
     await expect(page.getByRole("heading", { name: "defaults-service", exact: true })).toBeVisible();
     const url = page.url();
@@ -2918,21 +3026,25 @@ test("administrator password rotation signs out every session", async ({ page })
   await page.goto("/account");
   await signIn(page);
   const replacement = password + "-rotated";
+  await page.getByRole("button", { name: "Change Password", exact: true }).click();
   const section = page.getByRole("region", { name: "Password" });
   await section.getByLabel("Current password", { exact: true }).fill(password);
   await section.getByLabel("New password", { exact: true }).fill(replacement);
   await section.getByLabel("Confirm new password", { exact: true }).fill(replacement);
   await section.getByRole("button", { name: "Change password and sign out" }).click();
+  await expect(page).toHaveURL(/\/login(?:[?#]|$)/);
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await signIn(page, replacement);
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
   // Later spec files sign in with the provisioned password, so rotate back.
   await page.goto("/account");
+  await page.getByRole("button", { name: "Change Password", exact: true }).click();
   const restore = page.getByRole("region", { name: "Password" });
   await restore.getByLabel("Current password", { exact: true }).fill(replacement);
   await restore.getByLabel("New password", { exact: true }).fill(password);
   await restore.getByLabel("Confirm new password", { exact: true }).fill(password);
   await restore.getByRole("button", { name: "Change password and sign out" }).click();
+  await expect(page).toHaveURL(/\/login(?:[?#]|$)/);
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await signIn(page);
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
@@ -2981,6 +3093,7 @@ test("host firewall previews, applies with typed confirmation and reverts pendin
   });
 
   await page.goto(`/nodes/${node.id}`);
+  await page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Manage", exact: true }).click();
   const section = page.getByRole("region", { name: "Host firewall" });
   await expect(section.getByText(/Not inspected yet/)).toBeVisible();
   await section.scrollIntoViewIfNeeded();
@@ -3140,6 +3253,7 @@ test("host firewall inspects the real worker read-only and the browser never sen
   const node = await fixtureNode(page);
   expect(node.capabilities?.firewall).toBe(true);
   await page.goto(`/nodes/${node.id}`);
+  await page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Manage", exact: true }).click();
   const section = page.getByRole("region", { name: "Host firewall" });
   await expect(section.getByText(/Not inspected yet/)).toBeVisible();
   expect(inspections).toEqual([]);
@@ -3214,6 +3328,7 @@ test("GPU inventory is inspected only on request and per-service GPU settings sa
   expect(node.capabilities?.gpu_assignments).toBe(true);
 
   await page.goto(`/nodes/${node.id}`);
+  await page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Manage", exact: true }).click();
   const nodeSection = page.getByRole("region", { name: "GPUs", exact: true });
   await expect(nodeSection.getByText("Not inspected yet.", { exact: true })).toBeVisible();
   expect(inspections).toEqual([]);

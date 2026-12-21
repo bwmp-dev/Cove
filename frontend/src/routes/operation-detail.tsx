@@ -11,6 +11,8 @@ import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
 import { nodesQuery, operationQuery, workloadsQuery } from "../api/queries";
 import { projectsQuery } from "../api/projects";
 import { JobOutcome } from "../components/JobOutcome";
+import { workloadOperationsQuery } from "../api/queries";
+import { previousSuccess } from "../lib/operations";
 import { LogViewer } from "../components/LogViewer";
 import { OperationResultNotice } from "../components/OperationResultNotice";
 import { OperationStateLabel } from "../components/status";
@@ -73,29 +75,75 @@ function EmergencyOverride({ operation }: { operation: Operation }) {
   const [attempted, setAttempted] = useState(false);
   const error = reasonError(reason, true);
   const shown = attempted ? error : reason ? reasonError(reason) : undefined;
-  const close = () => { setOpen(false); setAttempted(false); };
+  const close = () => {
+    setOpen(false);
+    setAttempted(false);
+  };
   const ineligible = isStatus(override.error, 409);
-  return <>
-    <Button variant="danger" disabled={!online || override.isPending} onClick={() => { override.reset(); setOpen(true); }}>Emergency override</Button>
-    <Dialog open={open} title="Override the deployment schedule?" onClose={close}>
-      <form className="mt-3 space-y-4" noValidate onSubmit={(event) => {
-        event.preventDefault();
-        setAttempted(true);
-        if (error) return;
-        override.mutate(reason, { onSuccess: close });
-      }}>
-        <p>This lets this {(actionLabels[operation.action] ?? operation.action).toLowerCase()} start without waiting for deployment windows, freezes or approval. Quotas, dependencies, locks and cancellation still apply. Your account, the time and the reason are recorded in the audit log.</p>
-        <Field id="override-reason" label="Emergency reason" hint="Required. Visible to anyone who can read this operation; do not include secrets." error={shown}>
-          <textarea id="override-reason" className={inputClass} rows={3} value={reason} required aria-invalid={shown ? true : undefined} aria-describedby={shown ? "override-reason-error" : "override-reason-hint"} onChange={(event) => setReason(event.target.value)} />
-        </Field>
-        {override.isError && <Notice tone="error" title="Could not override">{ineligible ? "This operation is no longer eligible: it may have started, been cancelled or already been overridden." : errorMessage(override.error)}</Notice>}
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
-          <Button variant="ghost" onClick={close} disabled={override.isPending}>Cancel</Button>
-          <Button type="submit" variant="danger" pending={override.isPending}>Override and allow start</Button>
-        </div>
-      </form>
-    </Dialog>
-  </>;
+  return (
+    <>
+      <Button
+        variant="danger"
+        disabled={!online || override.isPending}
+        onClick={() => {
+          override.reset();
+          setOpen(true);
+        }}
+      >
+        Emergency override
+      </Button>
+      <Dialog open={open} title="Override the deployment schedule?" onClose={close}>
+        <form
+          className="mt-3 space-y-4"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            setAttempted(true);
+            if (error) return;
+            override.mutate(reason, { onSuccess: close });
+          }}
+        >
+          <p>
+            This lets this {(actionLabels[operation.action] ?? operation.action).toLowerCase()} start without waiting for deployment windows, freezes
+            or approval. Quotas, dependencies, locks and cancellation still apply. Your account, the time and the reason are recorded in the audit
+            log.
+          </p>
+          <Field
+            id="override-reason"
+            label="Emergency reason"
+            hint="Required. Visible to anyone who can read this operation; do not include secrets."
+            error={shown}
+          >
+            <textarea
+              id="override-reason"
+              className={inputClass}
+              rows={3}
+              value={reason}
+              required
+              aria-invalid={shown ? true : undefined}
+              aria-describedby={shown ? "override-reason-error" : "override-reason-hint"}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </Field>
+          {override.isError && (
+            <Notice tone="error" title="Could not override">
+              {ineligible
+                ? "This operation is no longer eligible: it may have started, been cancelled or already been overridden."
+                : errorMessage(override.error)}
+            </Notice>
+          )}
+          <div className="flex justify-end gap-2 border-t border-line pt-3">
+            <Button variant="ghost" onClick={close} disabled={override.isPending}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger" pending={override.isPending}>
+              Override and allow start
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </>
+  );
 }
 
 const suspensionPhases: Record<SuspensionResult["phase"], string> = {
@@ -210,10 +258,63 @@ const stateDescriptions = {
   interrupted: "The worker stopped before the operation finished, for example after a restart. Review the logs and run the action again if needed.",
 } as const;
 
+function Execution({ operation }: { operation: Operation }) {
+  const worker = workerResult(operation);
+  const failed = operation.state === "failed" || operation.state === "interrupted";
+  const history = useQuery({ ...workloadOperationsQuery(operation.workload_id), enabled: failed });
+  const earlier = previousSuccess(operation, history.data ?? []);
+  return (
+    <Section title="Execution">
+      <ol className="mb-4 divide-y divide-line text-[13px]">
+        <li className="flex flex-wrap justify-between gap-2 py-2">
+          Queued{" "}
+          <time className="text-fg-muted" dateTime={operation.created_at}>
+            {formatAbsolute(operation.created_at)}
+          </time>
+        </li>
+        {worker && (
+          <li className="flex flex-wrap justify-between gap-2 py-2">
+            Worker started{" "}
+            <time className="text-fg-muted" dateTime={worker.created_at}>
+              {formatAbsolute(worker.created_at)}
+            </time>
+          </li>
+        )}
+        <li className="flex flex-wrap justify-between gap-2 py-2">
+          <OperationStateLabel state={operation.state} />
+          {worker?.finished_at && <time dateTime={worker.finished_at}>{formatAbsolute(worker.finished_at)}</time>}
+        </li>
+      </ol>
+      <LogViewer key={operation.id} operationId={operation.id} active={isActive(operation.state)} />
+      {failed && (
+        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+          <Link className={buttonClass()} to="/resources/$resourceId/logs" params={{ resourceId: operation.workload_id }}>
+            Resource logs
+          </Link>
+          <Link className={buttonClass()} to="/resources/$resourceId/troubleshooting" params={{ resourceId: operation.workload_id }}>
+            Troubleshooting
+          </Link>
+          {earlier && (
+            <Link className={linkClass} to="/operations/$operationId" params={{ operationId: earlier.id }}>
+              Last successful {actionLabels[operation.action].toLowerCase()}
+            </Link>
+          )}
+          {history.isError && (
+            <QueryError what="operation history" error={history.error} onRetry={() => void history.refetch()} retrying={history.isFetching} />
+          )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
 export function OperationPage() {
   const { operationId } = route.useParams();
   const client = useQueryClient();
-  const approve = useMutation({ mutationFn: () => request("POST", `/api/operations/${operationId}/approve`, {}), onSuccess: () => client.invalidateQueries({ queryKey: operationQuery(operationId).queryKey }) });
+  const approve = useMutation({
+    mutationFn: () => request("POST", `/api/operations/${operationId}/approve`, {}),
+    onSuccess: () => client.invalidateQueries({ queryKey: operationQuery(operationId).queryKey }),
+  });
   const cancel = useCancelOperation(operationId);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const online = useOnline();
@@ -221,7 +322,14 @@ export function OperationPage() {
   const workloads = useQuery(workloadsQuery);
   const nodes = useQuery({ ...nodesQuery, enabled: operations.data?.action === "build" });
   const projects = useQuery(projectsQuery);
-  const back = <Breadcrumbs><Link to="/operations" className="rounded hover:text-fg">Operations</Link>{shortId(operationId)}</Breadcrumbs>;
+  const back = (
+    <Breadcrumbs>
+      <Link to="/operations" className="rounded hover:text-fg">
+        Operations
+      </Link>
+      {shortId(operationId)}
+    </Breadcrumbs>
+  );
 
   if (operations.isPending) return <LoadingRows label="Loading operation" />;
   if (operations.isError && !operations.data) {
@@ -240,9 +348,7 @@ export function OperationPage() {
     return (
       <>
         <PageHeader icon={<Activity aria-hidden />} breadcrumbs={back} title="Operation not found" />
-        <EmptyState title="This operation could not be found">
-          Check the operation link and try again.
-        </EmptyState>
+        <EmptyState title="This operation could not be found">Check the operation link and try again.</EmptyState>
       </>
     );
   }
@@ -261,21 +367,40 @@ export function OperationPage() {
           workload ? (
             <Breadcrumbs>
               {placement ? (
-                <Link key="projects" to="/projects" className="rounded hover:text-fg">Projects</Link>
+                <Link key="projects" to="/projects" className="rounded hover:text-fg">
+                  Projects
+                </Link>
               ) : (
-                <Link key="resources" to="/resources" className="rounded hover:text-fg">All resources</Link>
+                <Link key="resources" to="/resources" className="rounded hover:text-fg">
+                  All resources
+                </Link>
               )}
-              {placement && <Link key="project" to="/projects/$projectId" params={{ projectId: placement.project.id }} className="rounded hover:text-fg">{placement.project.name}</Link>}
+              {placement && (
+                <Link key="project" to="/projects/$projectId" params={{ projectId: placement.project.id }} className="rounded hover:text-fg">
+                  {placement.project.name}
+                </Link>
+              )}
               {placement?.environment && (
-                <Link key="environment" to="/projects/$projectId/environments/$environmentId" params={{ projectId: placement.project.id, environmentId: placement.environment.id }} className="rounded hover:text-fg">
+                <Link
+                  key="environment"
+                  to="/projects/$projectId/environments/$environmentId"
+                  params={{ projectId: placement.project.id, environmentId: placement.environment.id }}
+                  className="rounded hover:text-fg"
+                >
                   {placement.environment.name}
                 </Link>
               )}
-              <Link key="resource" to="/resources/$resourceId" params={{ resourceId: workload.id }} className="rounded hover:text-fg">{workload.name}</Link>
-              <Link key="operations" to="/resources/$resourceId/operations" params={{ resourceId: workload.id }} className="rounded hover:text-fg">Operations</Link>
+              <Link key="resource" to="/resources/$resourceId" params={{ resourceId: workload.id }} className="rounded hover:text-fg">
+                {workload.name}
+              </Link>
+              <Link key="operations" to="/resources/$resourceId/operations" params={{ resourceId: workload.id }} className="rounded hover:text-fg">
+                Operations
+              </Link>
               {shortId(operationId)}
             </Breadcrumbs>
-          ) : back
+          ) : (
+            back
+          )
         }
         actions={
           active && can(workload?.permissions, "operate") && !isSuspensionAction(operation.action) && operation.can_cancel !== false ? (
@@ -293,15 +418,35 @@ export function OperationPage() {
         }
       />
 
-      {operation.approval_required && !operation.approved_at && !operation.emergency_override_at && operation.state === "queued" && <div className="px-4 pt-4 sm:px-6"><Notice title="Approval required"><p>A team administrator must approve this deployment before it can start.</p>{operation.can_approve && <Button disabled={!online || operation.cancel_requested} pending={approve.isPending} onClick={() => approve.mutate()}>Approve deployment</Button>}{approve.isError && <p>{errorMessage(approve.error)}</p>}</Notice></div>}
+      {operation.approval_required && !operation.approved_at && !operation.emergency_override_at && operation.state === "queued" && (
+        <div className="px-4 pt-4 sm:px-6">
+          <Notice title="Approval required">
+            <p>A team administrator must approve this deployment before it can start.</p>
+            {operation.can_approve && (
+              <Button disabled={!online || operation.cancel_requested} pending={approve.isPending} onClick={() => approve.mutate()}>
+                Approve deployment
+              </Button>
+            )}
+            {approve.isError && <p>{errorMessage(approve.error)}</p>}
+          </Notice>
+        </div>
+      )}
       {operation.emergency_override_at && (
         <div className="px-4 pt-4 sm:px-6">
           <Notice tone="warn" title="Emergency override recorded">
             <p>
               Deployment windows, freezes and approval were skipped for this operation on {formatAbsolute(operation.emergency_override_at)}
-              {operation.emergency_override_by ? <> by account <span className="font-mono text-xs break-all">{operation.emergency_override_by}</span></> : null}.
+              {operation.emergency_override_by ? (
+                <>
+                  {" "}
+                  by account <span className="font-mono text-xs break-all">{operation.emergency_override_by}</span>
+                </>
+              ) : null}
+              .
             </p>
-            {operation.emergency_override_reason && <p className="mt-1 whitespace-pre-wrap break-words text-fg">{operation.emergency_override_reason}</p>}
+            {operation.emergency_override_reason && (
+              <p className="mt-1 whitespace-pre-wrap break-words text-fg">{operation.emergency_override_reason}</p>
+            )}
           </Notice>
         </div>
       )}
@@ -335,6 +480,8 @@ export function OperationPage() {
         </div>
       )}
 
+      <div className="grid min-w-0 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <Execution operation={operation} />
       <Section title="Summary">
         <div className="space-y-4">
           {workload?.kind === "service" && can(workload.permissions, "operate") && operation.state === "succeeded" && (operation.action === "deploy" || operation.action === "rollback") && <RollbackRelease workload={workload} release={operation.id} />}
@@ -408,13 +555,10 @@ export function OperationPage() {
         </div>
       </Section>
 
+      </div>
       <ConfirmDialog open={confirmCancel} title="Cancel this operation?" confirmLabel="Cancel operation" danger onCancel={() => setConfirmCancel(false)} onConfirm={() => { setConfirmCancel(false); cancel.mutate(); }}>
         This stops the deployment command when the worker acknowledges it. Changes already made to containers are not undone; check the resource afterward.
       </ConfirmDialog>
-
-      <Section title="Logs">
-        <LogViewer operationId={operation.id} active={active} />
-      </Section>
     </>
   );
 }

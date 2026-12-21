@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, request } from "../api/client";
 import { ReleaseComparison } from "./ReleaseComparison";
 
+vi.mock("@tanstack/react-router", () => ({ Link: ({ children, to }: { children: string; to: string }) => <a href={to}>{children}</a> }));
 vi.mock("../api/client", async (original) => ({ ...(await original<typeof import("../api/client")>()), request: vi.fn() }));
 
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); disconnect = vi.fn(); }));
@@ -137,4 +138,16 @@ it("says when fewer than two retained releases succeeded", async () => {
   renderComparison();
   expect(await screen.findByText("Only one successful release is retained. Deploy again to compare releases.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Compare" })).not.toBeInTheDocument();
+});
+
+it("clears the previous comparison when swapping the selected pair", async () => {
+  mockApi();
+  renderComparison();
+  fireEvent.click(await screen.findByRole("button", { name: "Select latest pair" }));
+  fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+  expect(await screen.findByRole("link", { name: "Environment variables" })).toHaveAttribute("href", "/resources/$resourceId/environment");
+  expect(screen.getByRole("link", { name: "Source" })).toHaveAttribute("href", "/resources/$resourceId/source");
+  fireEvent.click(screen.getByRole("button", { name: "Swap releases" }));
+  expect(screen.queryByRole("list", { name: "Changed settings" })).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "From release" })).toHaveAttribute("data-value", diff.to);
 });

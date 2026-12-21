@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import { nodesQuery } from "../api/queries";
+import { Checkbox } from "../components/Checkbox";
 import { Server } from "lucide-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { errorMessage } from "../api/client";
@@ -11,6 +14,9 @@ import { buttonClass } from "../lib/styles";
 
 export function NewNodePage() {
   const create = useCreateNode();
+  const nodes = useQuery({...nodesQuery, enabled: !!create.data});
+  const worker = nodes.data?.find(item => item.id === create.data?.id);
+  const stepIndex = !create.data ? 0 : worker && worker.state !== "pending" ? 2 : 1;
   const navigate = useNavigate();
   const admin = useSession()?.is_admin ?? false;
   if (!admin) {
@@ -36,6 +42,9 @@ export function NewNodePage() {
           </span>
         }
       />
+      <ol aria-label="Enrollment progress" className="flex flex-wrap gap-4 border-b border-line px-4 pt-4 text-[13px] sm:px-6">
+        {["Node details", "Run command", "Readiness"].map((step, i) => <li key={step} aria-current={i === stepIndex ? "step" : undefined} className="border-b-2 border-transparent pb-3 text-fg-muted aria-[current=step]:border-fg aria-[current=step]:text-fg">{i + 1}. {step}</li>)}
+      </ol>
       {create.data ? (
         <EnrollmentPanel
           enrollment={create.data}
@@ -50,6 +59,7 @@ export function NewNodePage() {
       ) : (
         <div className="space-y-5 px-4 py-5 sm:px-6">
           <SharedNodeWarning />
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
           <NodeForm disabled={create.isPending} onSubmit={(input) => create.mutate(input)}>
             {create.isError && (
               <Notice tone="error" title="Could not create the node">
@@ -65,6 +75,14 @@ export function NewNodePage() {
               </Link>
             </div>
           </NodeForm>
+          <fieldset className="space-y-3 text-[13px]">
+            <legend className="mb-2 font-semibold">Worker requirements</legend>
+            {["Linux with systemd", "OpenSSH server installed", "SSH reachable from the main node", "Outbound HTTPS access to Cove", "Interactive shell with sudo", "Docker and Compose v2 installed or apt available"].map(label =>
+              <label className="flex items-start gap-2" key={label}><Checkbox />{label}</label>
+            )}
+            <p className="text-xs text-fg-muted">This checklist is for your reference and is never saved.</p>
+          </fieldset>
+          </div>
         </div>
       )}
     </>

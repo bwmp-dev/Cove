@@ -444,10 +444,15 @@ export function LoginPage() {
         )}
         {mode !== "break-glass" && (
           <div className="space-y-3 border-t border-line pt-4">
+            {mode !== "disabled" && (providers.length > 0 || directories.length > 0 || methods.data?.passkeys_enabled !== false || config.data?.github_enabled) && (
+              <p className="text-center text-xs text-fg-muted">Or continue with</p>
+            )}
             <ProviderButtons providers={providers} />
             <DirectoryButtons providers={directories} onChoose={setDirectory} />
-            {methods.data?.passkeys_enabled !== false && <PasskeySignIn onSignedIn={finish} />}
-            <GitHubButton config={config.data} />
+            <div className="grid gap-3 sm:grid-flow-col sm:auto-cols-fr">
+              {methods.data?.passkeys_enabled !== false && <PasskeySignIn onSignedIn={finish} />}
+              <GitHubButton config={config.data} />
+            </div>
             {(config.isError || methods.isError) && <p className="text-xs text-fg-subtle">Some sign-in options could not be loaded. Email and password sign-in is still available.</p>}
             {config.data &&
               (config.data.registration_enabled ? (

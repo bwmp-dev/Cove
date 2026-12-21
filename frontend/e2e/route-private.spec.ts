@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
+import { networkInterfaces } from "node:os";
 import { expect, test, type APIResponse } from "@playwright/test";
 import { capture, cleanupBrowserResources } from "./route-tls";
 
@@ -47,8 +48,12 @@ const compose = ["services:", "  web:", "    image: busybox:1.37", "    pull_pol
 // has a gateway address assigned to a host bridge interface: a genuine RFC1918 host address Docker can publish on, unlike
 // 127.0.0.1, which the worker rightly refuses as a LAN binding.
 function privateHostAddress() {
-  const gateway = execFileSync("docker", ["network", "inspect", "--format", "{{range .IPAM.Config}}{{.Gateway}} {{end}}", "cove-ingress"], { encoding: "utf8" }).split(/\s+/).find((value) => /^\d+\.\d+\.\d+\.\d+$/.test(value));
-  if (!gateway) throw new Error("The fixture's cove-ingress network has no IPv4 gateway to bind a LAN listener on");
+  // Docker Desktop publishes on Windows, where the Linux bridge address is not assigned.
+  // Bind only to the host's WSL adapter, never to a physical LAN interface.
+  const gateway = process.platform === "win32"
+    ? Object.entries(networkInterfaces()).find(([name]) => name.startsWith("vEthernet (WSL"))?.[1]?.find(ip => ip.family === "IPv4")?.address
+    : execFileSync("docker", ["network", "inspect", "--format", "{{range .IPAM.Config}}{{.Gateway}} {{end}}", "cove-ingress"], { encoding: "utf8" }).split(/\s+/).find((value) => /^\d+\.\d+\.\d+\.\d+$/.test(value));
+  if (!gateway) throw new Error("No private IPv4 gateway for the browser fixture's LAN listener");
   const [a = 0, b = 0] = gateway.split(".").map(Number);
   const lan = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
   if (!lan) throw new Error(`The fixture's cove-ingress gateway ${gateway} is not an RFC1918 LAN address`);
@@ -200,7 +205,13 @@ test("private routes: a LAN listener route is saved in the dashboard, applied by
     }
     expect([301, 302, 307, 308, 418]).toContain(publicStatus(hostname, "http://127.0.0.1/"));
     // The private listener serves the application.
-    await expect.poll(() => privateBody(hostname, address, port), { timeout: 60_000 }).toBe("private-app-marker");
+    await expect.poll(async () => {
+      if (process.platform !== "win32") return privateBody(hostname, address, port);
+      const response = await page.request.get(`https://${address}:${port}/`, {
+        headers: { Host: hostname }, maxRedirects: 0, timeout: 5000,
+      });
+      return (await response.text()).trim();
+    }, { timeout: 60_000 }).toBe("private-app-marker");
 
     await page.reload();
     await row.getByRole("button", { name: /^Advanced routing/ }).click();

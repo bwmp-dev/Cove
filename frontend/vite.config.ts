@@ -2,7 +2,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { loadEnv, type ProxyOptions } from "vite";
 import { defineConfig } from "vitest/config";
-import { devProxyPath, parseDevPublicURL } from "./src/lib/dev-proxy";
+import { devProxyPath, parseDevPublicURL } from "./src/lib/dev-proxy.ts";
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), "COVE_");
@@ -30,7 +30,27 @@ export default defineConfig(({ command, mode }) => {
     // root and any COVE_PUBLIC_URL path prefix.
     base: "./",
     plugins: [react(), tailwindcss()],
-    build: { outDir: "dist", emptyOutDir: true, sourcemap: false },
+    build: {
+      outDir: "dist",
+      emptyOutDir: true,
+      sourcemap: false,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: "react", test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/, priority: 4 },
+              { name: "syntax", test: /node_modules[\\/]react-syntax-highlighter[\\/]/, priority: 3 },
+              { name: "openapi", test: /node_modules[\\/]@swagger-api[\\/]/, priority: 2 },
+              { name: "swagger-client", test: /node_modules[\\/]swagger-client[\\/]/, priority: 1 },
+              {
+                name: "swagger-deps",
+                test: /node_modules[\\/](?:immutable|lodash|remarkable|autolinker|dompurify|buffer|url-parse|react-redux|react-debounce-input|@tanstack[\\/]react-virtual)[\\/]/,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: { proxy: { "/api": proxy, "/auth": proxy } },
     test: {
       include: ["src/**/*.test.{ts,tsx}"],

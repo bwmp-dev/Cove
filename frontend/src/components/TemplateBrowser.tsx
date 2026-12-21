@@ -1,24 +1,28 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ChevronRight, ExternalLink, FileCode2, Trash2 } from "lucide-react";
-import { useId, useMemo, useState, type FormEvent } from "react";
+import { ArrowLeft, ExternalLink, FileCode2, Trash2 } from "lucide-react";
+import { useId, useMemo, useState } from "react";
 import { errorMessage, isStatus } from "../api/client";
-import { entryKey, templatesQuery, useDeleteTeamTemplate, useTemplateDraft, type ResourceDraft, type TemplateEntry, type TemplateEvidence, type TemplateVariable } from "../api/templates";
+import { entryKey, templatesQuery, useDeleteTeamTemplate, type CatalogueTemplate, type TemplateEntry, type TemplateEvidence, type TemplateVariable } from "../api/templates";
 import { formatAbsolute, formatBytes } from "../lib/format";
 import { useOnline } from "../lib/hooks";
 import { useCurrentTeam } from "../lib/session";
 import { describedBy, inputClass, linkClass } from "../lib/styles";
-import { capabilityLabel, draftRequest, initialValues, originLabel, shortRevision, validateDraft } from "../lib/templates";
+import { capabilityLabel, type TemplateSetupValues, originLabel, shortRevision } from "../lib/templates";
 import { Checkbox } from "./Checkbox";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmDialog, Dialog } from "./ConfirmDialog";
 import { FilterSelect, FilterToolbar, NoMatches } from "./FilterToolbar";
 import { Select } from "./Select";
 import { StatusLabel } from "./status";
-import { Button, DefinitionList, Field, LoadingRows, MetaList, Notice, QueryError, Section, Subsection } from "./ui";
+import { Button, DefinitionList, Field, LoadingRows, MetaList, Notice, QueryError, Subsection } from "./ui";
+import { ViewSwitcher } from "./ViewSwitcher";
+import { ComposePreview } from "./WizardSteps";
 
-interface TemplateBrowserProps {
-  onUse: (draft: ResourceDraft) => void;
-  onCustom: () => void;
-  onDatabase: () => void;
+// How the template is reached once deployed. Host access is listed first because it matters most.
+function templateAccess(template: CatalogueTemplate): { label: string; warn: boolean } | null {
+  if ((template.capabilities ?? []).length > 0) return { label: "Host access", warn: true };
+  if (template.web?.route) return { label: "Public route", warn: false };
+  if (template.web) return { label: "Internal only", warn: false };
+  return null;
 }
 
 interface Filters {
@@ -29,53 +33,33 @@ interface Filters {
 
 const noFilters: Filters = { search: "", category: "", origin: "" };
 
-export function TemplateBrowser({ onUse, onCustom, onDatabase }: TemplateBrowserProps) {
+export function TemplateChooser({ selected, onSelect }: { selected: string | null; onSelect: (key: string) => void }) {
   const catalogue = useQuery(templatesQuery);
   const [filters, setFilters] = useState<Filters>(noFilters);
-  const [selected, setSelected] = useState<string | null>(null);
   const entries = catalogue.data?.templates ?? [];
-
-  if (selected) {
-    const entry = entries.find((item) => entryKey(item) === selected);
-    return <TemplateSetup key={selected} entry={entry} canManage={catalogue.data?.can_manage_team ?? false} onBack={() => setSelected(null)} onUse={onUse} />;
-  }
-
-  let body;
-  if (catalogue.isPending) body = <LoadingRows label="Loading templates" rows={6} />;
-  else if (catalogue.isError)
-    body = (
+  if (catalogue.isPending) return <LoadingRows label="Loading templates" rows={6} />;
+  if (catalogue.isError)
+    return (
       <div className="p-4">
         <QueryError what="the template catalogue" error={catalogue.error} onRetry={() => void catalogue.refetch()} retrying={catalogue.isFetching} />
       </div>
     );
-  else if (entries.length === 0)
-    body = (
+  if (entries.length === 0)
+    return (
       <div className="px-4 py-6">
         <p className="text-[13px] font-medium text-fg">No templates available</p>
         <p className="mt-0.5 text-xs text-fg-muted">The catalogue is empty for this team. Use a custom Compose file or Git repository instead.</p>
       </div>
     );
-  else body = <TemplateList entries={entries} filters={filters} onFilters={setFilters} onSelect={setSelected} />;
-
-  return (
-    <Section
-      title="Resource templates"
-      description="Start from a reviewed Compose configuration, or bring your own. Choosing a template prepares a draft; nothing is created or deployed until you review it."
-      actions={
-        <>
-          <Button onClick={onDatabase}>Managed database</Button>
-          <Button onClick={onCustom}>Custom Compose or Git</Button>
-        </>
-      }
-      flush
-    >
-      {body}
-    </Section>
-  );
+  return <TemplateList entries={entries} filters={filters} onFilters={setFilters} selected={selected} onSelect={onSelect} />;
 }
 
-function TemplateList({ entries, filters, onFilters, onSelect }: { entries: TemplateEntry[]; filters: Filters; onFilters: (filters: Filters) => void; onSelect: (key: string) => void }) {
-  const categories = useMemo(() => [...new Set(entries.map((entry) => entry.template.category))].sort((a, b) => a.localeCompare(b)), [entries]);
+function TemplateList({ entries, filters, onFilters, selected, onSelect }: { entries: TemplateEntry[]; filters: Filters; onFilters: (filters: Filters) => void; selected: string | null; onSelect: (key: string) => void }) {
+  const categories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of entries) counts.set(entry.template.category, (counts.get(entry.template.category) ?? 0) + 1);
+    return [...counts].sort(([a], [b]) => a.localeCompare(b));
+  }, [entries]);
   const origins = useMemo(() => [...new Set(entries.map((entry) => entry.origin))], [entries]);
   const query = filters.search.trim().toLowerCase();
   const sorted = useMemo(() => [...entries].sort((a, b) => a.template.name.localeCompare(b.template.name, undefined, { sensitivity: "base" })), [entries]);
@@ -87,8 +71,12 @@ function TemplateList({ entries, filters, onFilters, onSelect }: { entries: Temp
   );
   const filtering = query !== "" || filters.category !== "" || filters.origin !== "";
   const reset = () => onFilters(noFilters);
+  const categoryOptions = [{ value: "", label: <CategoryTab name="All" count={entries.length} /> }, ...categories.map(([name, count]) => ({ value: name, label: <CategoryTab name={name} count={count} /> }))];
   return (
     <>
+      <div className="hidden px-3 sm:block">
+        <ViewSwitcher label="Template category" options={categoryOptions} value={filters.category} onChange={(category) => onFilters({ ...filters, category })} />
+      </div>
       <FilterToolbar
         label="Filter templates"
         search={filters.search}
@@ -98,14 +86,16 @@ function TemplateList({ entries, filters, onFilters, onSelect }: { entries: Temp
         onReset={reset}
         summary={filtering ? `${matches.length} of ${entries.length} templates` : `${entries.length} templates`}
       >
-        <FilterSelect id="template-category" label="Category" value={filters.category} onChange={(category) => onFilters({ ...filters, category })}>
-          <option value="">All categories</option>
-          {categories.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </FilterSelect>
+        <div className="contents sm:hidden">
+          <FilterSelect id="template-category" label="Category" value={filters.category} onChange={(category) => onFilters({ ...filters, category })}>
+            <option value="">All categories</option>
+            {categories.map(([name]) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </FilterSelect>
+        </div>
         {origins.length > 1 && (
           <FilterSelect id="template-origin" label="Origin" value={filters.origin} onChange={(origin) => onFilters({ ...filters, origin })}>
             <option value="">All origins</option>
@@ -120,10 +110,10 @@ function TemplateList({ entries, filters, onFilters, onSelect }: { entries: Temp
       {matches.length === 0 ? (
         <NoMatches what="templates" scope="No templates match the search and filters. Try another search or use a custom Compose file." onReset={reset} />
       ) : (
-        <ul className="divide-y divide-line">
+        <ul className="grid lg:grid-cols-2">
           {matches.map((entry) => (
-            <li key={entryKey(entry)}>
-              <TemplateRow entry={entry} onSelect={() => onSelect(entryKey(entry))} />
+            <li key={entryKey(entry)} className="min-w-0 border-b border-line lg:odd:border-r">
+              <TemplateRow entry={entry} selected={selected === entryKey(entry)} onSelect={() => onSelect(entryKey(entry))} />
             </li>
           ))}
         </ul>
@@ -132,111 +122,101 @@ function TemplateList({ entries, filters, onFilters, onSelect }: { entries: Temp
   );
 }
 
-function TemplateRow({ entry, onSelect }: { entry: TemplateEntry; onSelect: () => void }) {
-  const { template } = entry;
-  const hostAccess = (template.capabilities ?? []).length > 0;
+function CategoryTab({ name, count }: { name: string; count: number }) {
   return (
-    <button type="button" onClick={onSelect} className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-raised pointer-coarse:min-h-11">
+    <>
+      {name} <span className="text-fg-subtle tabular-nums">{count}</span>
+    </>
+  );
+}
+
+function TemplateRow({ entry, selected, onSelect }: { entry: TemplateEntry; selected: boolean; onSelect: () => void }) {
+  const { template } = entry;
+  const access = templateAccess(template);
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className="flex h-full w-full items-start gap-3 px-4 py-2.5 text-left transition-colors hover:bg-raised focus-visible:-outline-offset-2 aria-pressed:bg-info-tint pointer-coarse:min-h-11"
+    >
       <span className="min-w-0 flex-1">
-        <span className="block text-[13px] font-medium break-words text-fg">{template.name}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2.5">
+          <span className="text-[13px] font-medium break-words text-fg">{template.name}</span>
+          {access && <span className={`text-xs ${access.warn ? "text-warn" : "text-fg-muted"}`}>{access.label}</span>}
+        </span>
         <span className="mt-0.5 block text-xs break-words text-fg-muted">{template.description}</span>
-        <span className="mt-1 block text-xs text-fg-muted">
+        <span className="mt-1 block text-xs text-fg-subtle">
           <MetaList>
             <span key="category">{template.category}</span>
             <span key="origin">{originLabel(entry)}</span>
             {entry.validation.runtime === "started_healthy" && <span key="checked">Runtime checked</span>}
-            {hostAccess && (
-              <span key="host" className="text-warn">
-                Host access
-              </span>
-            )}
           </MetaList>
         </span>
       </span>
-      <ChevronRight aria-hidden className="size-4 shrink-0 text-fg-subtle" />
+      {selected && <span className="shrink-0 text-xs font-medium text-fg">Selected</span>}
     </button>
   );
 }
 
-interface SetupProps {
+interface ConfigureProps {
   entry: TemplateEntry | undefined;
   canManage: boolean;
-  onBack: () => void;
-  onUse: (draft: ResourceDraft) => void;
+  setup: TemplateSetupValues;
+  errors: Record<string, string>;
+  onSetup: (setup: TemplateSetupValues) => void;
+  onChangeTemplate: () => void;
 }
 
-function TemplateSetup({ entry, canManage, onBack, onUse }: SetupProps) {
-  const back = (
-    <Button variant="ghost" onClick={onBack}>
+export function TemplateConfigure({ entry, canManage, setup, errors, onSetup, onChangeTemplate }: ConfigureProps) {
+  const id = useId();
+  const [composeOpen, setComposeOpen] = useState(false);
+  const change = (
+    <Button variant="ghost" size="sm" onClick={onChangeTemplate}>
       <ArrowLeft aria-hidden className="size-3.5" />
-      Back to templates
+      Change template
     </Button>
   );
   if (!entry) {
     return (
-      <Section title="Template unavailable" actions={back}>
+      <div className="space-y-3 p-4">
         <Notice tone="warn" title="This template is no longer in the catalogue">
           Its source was removed or no longer offers it. Choose another template.
         </Notice>
-      </Section>
+        {change}
+      </div>
     );
   }
   const { template } = entry;
-  return (
-    <Section
-      title={template.name}
-      description={template.description}
-      actions={
-        <>
-          {entry.origin === "team" && canManage && <DeleteTeamTemplate templateId={template.id} name={template.name} onDeleted={onBack} />}
-          {back}
-        </>
-      }
-      flush
-    >
-      <div className="grid min-w-0 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:divide-x lg:divide-line">
-        <TemplateForm entry={entry} onUse={onUse} />
-        <TemplateDetails entry={entry} />
-      </div>
-    </Section>
-  );
-}
-
-function TemplateForm({ entry, onUse }: { entry: TemplateEntry; onUse: (draft: ResourceDraft) => void }) {
-  const id = useId();
-  const online = useOnline();
-  const draft = useTemplateDraft();
-  const { template } = entry;
   const capabilities = template.capabilities ?? [];
-  const [values, setValues] = useState(() => initialValues(template));
-  const [hostname, setHostname] = useState("");
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const problems = validateDraft(entry, values, hostname, acknowledged);
-    setErrors(problems);
-    if (Object.keys(problems).length > 0) {
-      const form = event.currentTarget;
-      requestAnimationFrame(() => form.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
-      return;
-    }
-    draft.mutate(draftRequest(entry, values, hostname, acknowledged), { onSuccess: (result) => onUse(result) });
-  }
-
   const web = template.web;
+  const images = Object.values(template.images);
   return (
-    <form onSubmit={submit} noValidate className="min-w-0 divide-y divide-line">
-      <fieldset disabled={draft.isPending} className="min-w-0 divide-y divide-line">
+    <div className="grid min-w-0 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:divide-x lg:divide-line">
+      <div className="min-w-0 divide-y divide-line">
+        <div className="flex flex-wrap items-start gap-3 p-4">
+          <div className="min-w-0 flex-1 basis-48">
+            <h3 className="text-[13px] font-semibold text-fg">{template.name}</h3>
+            <p className="mt-0.5 text-xs text-fg-muted">{template.description}</p>
+            <p className="mt-1 font-mono text-xs break-all text-fg-muted">{images.join(", ")}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => setComposeOpen(true)}>
+              <FileCode2 aria-hidden className="size-3.5" />
+              Show Compose
+            </Button>
+            {change}
+            {entry.origin === "team" && canManage && <DeleteTeamTemplate templateId={template.id} name={template.name} onDeleted={onChangeTemplate} />}
+          </div>
+        </div>
         {web?.route ? (
-          <Subsection title="Public route" description={`Cove creates an HTTPS route to ${web.service}:${web.port}${web.url_variable ? ` and sets ${web.url_variable} from this hostname` : ""}. Point the hostname at the worker before deploying.`}>
+          <Subsection title="Public route" description={`Cove creates an HTTPS route to ${web.service}:${web.port}${web.url_variable ? ` and sets ${web.url_variable} from this hostname` : ""}. Point the hostname at the chosen node before deploying.`}>
             <Field id={`${id}-hostname`} label="Hostname" error={errors.hostname}>
               <input
                 id={`${id}-hostname`}
                 className={`${inputClass} font-mono`}
-                value={hostname}
-                onChange={(event) => setHostname(event.target.value)}
+                value={setup.hostname}
+                onChange={(event) => onSetup({ ...setup, hostname: event.target.value })}
                 placeholder="app.example.com"
                 autoComplete="off"
                 autoCapitalize="none"
@@ -257,7 +237,7 @@ function TemplateForm({ entry, onUse }: { entry: TemplateEntry; onUse: (draft: R
             </Subsection>
           )
         )}
-        <Subsection title="Settings" description={template.variables.length === 0 ? "This template has no settings." : "Values are sent to the server to prepare the draft. You can still edit every variable on the next step."}>
+        <Subsection title="Settings" description={template.variables.length === 0 ? "This template has no settings." : "Values are sent to the server to prepare the configuration. Secrets are encrypted at rest and never shown after saving."}>
           {template.variables.length > 0 && (
             <div className="grid gap-4 sm:grid-cols-2">
               {template.variables.map((variable) => (
@@ -265,9 +245,9 @@ function TemplateForm({ entry, onUse }: { entry: TemplateEntry; onUse: (draft: R
                   key={variable.key}
                   id={`${id}-${variable.key}`}
                   variable={variable}
-                  value={values[variable.key] ?? ""}
+                  value={setup.values[variable.key] ?? ""}
                   error={errors[variable.key]}
-                  onChange={(value) => setValues((current) => ({ ...current, [variable.key]: value }))}
+                  onChange={(value) => onSetup({ ...setup, values: { ...setup.values, [variable.key]: value } })}
                 />
               ))}
             </div>
@@ -285,8 +265,8 @@ function TemplateForm({ entry, onUse }: { entry: TemplateEntry; onUse: (draft: R
             </Notice>
             <label className="flex items-start gap-2.5 text-[13px] text-fg">
               <Checkbox
-                checked={acknowledged}
-                onChange={(event) => setAcknowledged(event.target.checked)}
+                checked={setup.acknowledged}
+                onChange={(event) => onSetup({ ...setup, acknowledged: event.target.checked })}
                 aria-invalid={errors.acknowledge ? true : undefined}
                 aria-describedby={errors.acknowledge ? `${id}-acknowledge-error` : undefined}
               />
@@ -299,22 +279,19 @@ function TemplateForm({ entry, onUse }: { entry: TemplateEntry; onUse: (draft: R
             )}
           </Subsection>
         )}
-      </fieldset>
-      <div className="space-y-3 p-4">
-        {draft.isError && <DraftError error={draft.error} />}
-        <p className="text-xs text-fg-muted">Next, choose a project, node and placement and review the full configuration. Nothing is created or deployed until you save.</p>
-        <div className="flex justify-end">
-          <Button type="submit" variant="primary" pending={draft.isPending} disabled={!online}>
-            Review configuration
-            <ArrowRight aria-hidden className="size-3.5" />
-          </Button>
-        </div>
       </div>
-    </form>
+      <TemplateDetails entry={entry} />
+      <Dialog drawer open={composeOpen} title={`${template.name} Compose file`} onClose={() => setComposeOpen(false)}>
+        <div className="space-y-3">
+          <p>Read-only. Cove fills in generated secrets and the hostname when it prepares the configuration.</p>
+          <ComposePreview compose={template.compose} label={`${template.name} Compose file`} />
+        </div>
+      </Dialog>
+    </div>
   );
 }
 
-function DraftError({ error }: { error: unknown }) {
+export function DraftError({ error }: { error: unknown }) {
   if (isStatus(error, 409)) {
     return (
       <Notice tone="warn" title="This template changed">
@@ -465,16 +442,6 @@ function TemplateDetails({ entry }: { entry: TemplateEntry }) {
             </li>
           ))}
         </ul>
-      </Subsection>
-      <Subsection>
-        <details className="group min-w-0">
-          <summary className="flex cursor-pointer items-center gap-1.5 rounded text-[13px] font-semibold text-fg">
-            <FileCode2 aria-hidden className="size-3.5 text-fg-muted" />
-            Review Compose file
-            <ChevronRight aria-hidden className="size-3.5 text-fg-muted transition-transform group-open:rotate-90" />
-          </summary>
-          <pre className="mt-3 max-h-96 overflow-auto rounded-md border border-line bg-panel p-3 font-mono text-xs leading-relaxed text-fg">{template.compose}</pre>
-        </details>
       </Subsection>
     </div>
   );

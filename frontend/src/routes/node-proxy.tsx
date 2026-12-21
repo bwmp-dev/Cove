@@ -59,10 +59,11 @@ type ConfigQuery = UseQueryResult<ProxyConfig>;
 
 function DynamicConfiguration({ node, config }: { node: Node; config: ConfigQuery }) {
   // undefined is a new file; null closes the editor.
+  const [locked, setLocked] = useState(false);
   const [editing, setEditing] = useState<string | undefined | null>(null);
 
   if (config.isPending) return <LoadingRows label="Loading proxy configuration" />;
-  if (config.isError) {
+  if (config.isError && !config.data) {
     return (
       <div className="px-4 pt-5 sm:px-6">
         <QueryError what="the proxy configuration" error={config.error} onRetry={() => void config.refetch()} retrying={config.isFetching} />
@@ -71,11 +72,15 @@ function DynamicConfiguration({ node, config }: { node: Node; config: ConfigQuer
   }
   const data: ProxyConfig = config.data;
   const change = data.change;
+  const paused = pauseReason(data, config.isError);
   const names = data.files.map((file) => file.name);
   return (
     <>
       <ProxyNotices config={data} />
+      {config.isError && <QueryError what="the latest proxy status" error={config.error} onRetry={() => void config.refetch()} retrying={config.isFetching} />}
+      {unsettled(change) && <p role="status" className="px-4 py-2 text-xs text-fg-muted">Changes paused. Refreshing worker status every three seconds.</p>}
 
+      <div className={editing !== null ? "grid min-w-0 items-start xl:grid-cols-[19rem_minmax(0,1fr)]" : undefined}>
       {data.available && (
         <Section
           title="Dynamic configuration files"
@@ -87,14 +92,17 @@ function DynamicConfiguration({ node, config }: { node: Node; config: ConfigQuer
                 {!config.isFetching && <RotateCw aria-hidden className="size-3.5" />}
                 Refresh
               </Button>
-              <Button onClick={() => setEditing(undefined)} disabled={!data.running || !!data.blocked || editing === undefined}>
+              <Button onClick={() => setEditing(undefined)} disabled={!!paused || locked || editing === undefined}>
                 <FilePlus2 aria-hidden className="size-3.5" />
                 New file
               </Button>
             </>
           }
         >
-          <ProxyFiles files={data.files} selected={editing ?? null} onSelect={setEditing} />
+          {locked && <p className="px-4 py-2 text-xs text-fg-muted">Finish or discard the current change before switching files.</p>}
+          <fieldset className="min-w-0 overflow-x-auto" disabled={locked}>
+            <ProxyFiles compact={editing !== null} files={data.files} selected={editing ?? null} onSelect={setEditing} />
+          </fieldset>
         </Section>
       )}
 
@@ -104,10 +112,12 @@ function DynamicConfiguration({ node, config }: { node: Node; config: ConfigQuer
           nodeId={node.id}
           name={editing}
           existing={names}
-          blocked={data.blocked || (data.running ? undefined : "The proxy is stopped.")}
+          blocked={paused}
+          onLock={setLocked}
           onClose={(opened) => setEditing(opened ?? null)}
         />
       )}
+      </div>
     </>
   );
 }
@@ -170,4 +180,11 @@ export function NodeProxyPage() {
       <ProxyTraffic node={node} />
     </>
   );
+}
+
+function pauseReason(data: ProxyConfig, failed: boolean) {
+  return failed
+    ? "Refresh the proxy status before applying changes."
+    : data.blocked ||
+        (unsettled(data.change) ? "Waiting for the previous change to settle." : !data.available || !data.running ? "The proxy is unavailable." : undefined);
 }

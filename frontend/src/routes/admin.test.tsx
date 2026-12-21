@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { request } from "../api/client";
-import { AdminPage } from "./admin";
+import { AdminPage, UsersPage } from "./admin";
 
 const session = vi.hoisted(() => ({ is_admin: true }));
 vi.mock("../api/client", () => ({ request: vi.fn(), errorMessage: () => "Update unavailable", isStatus: () => false }));
@@ -17,6 +17,10 @@ HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
 };
 
 function securityResponse(path: string) {
+  if (path === "/api/settings/security-posture") return Promise.resolve({ checks: [
+    { id: "admin_second_factor_required", status: "warn", message: "Review the second-factor requirement." },
+    { id: "audit_export_retention", status: "pass", message: "Audit retention checked." },
+  ] });
   if (path === "/api/settings/oidc/providers") return Promise.resolve([]);
   if (path === "/api/settings/sign-in") return Promise.resolve({ password_login_disabled: false, oidc_registration_enabled: false, oidc_auto_redirect: "" });
   if (path === "/api/settings/template-repositories") return Promise.resolve({ repositories: [] });
@@ -112,4 +116,37 @@ it("keeps channel controls private to instance administrators", () => {
   render(<QueryClientProvider client={new QueryClient()}><AdminPage /></QueryClientProvider>);
   expect(screen.queryByRole("combobox", { name: "Update channel" })).not.toBeInTheDocument();
   expect(request).not.toHaveBeenCalled();
+});
+
+it("narrows the settings directory to checks requiring review and opens the selected editor", async () => {
+  mockUpdates({ channel: "release", version: "v0.1.0", build_channel: "release", revision: "abc" });
+  renderAdmin();
+  const directory = within(screen.getByRole("region", { name: "Instance settings" }));
+  await screen.findByText("Review the second-factor requirement.");
+  fireEvent.click(directory.getByRole("combobox", { name: "Settings status" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Needs review" }));
+  expect(directory.getByText("1 of 20 areas")).toBeInTheDocument();
+  expect(directory.queryByText("Audit export")).not.toBeInTheDocument();
+  fireEvent.click(directory.getByRole("button", { name: /Two-step verification/ }));
+  expect(await screen.findByRole("dialog", { name: "Two-step verification" })).toBeInTheDocument();
+});
+
+it("shows deprovisioning and opens full sign-in history without changing the account", async () => {
+  vi.mocked(request).mockImplementation((_method, path) => {
+    if (path === "/api/users") return Promise.resolve([{ id: "u1", name: "Lee", email: "lee@example.test", disabled: true, is_admin: false }]);
+    if (path === "/api/settings/scim/links") return Promise.resolve({ links: [{ user_id: "u1", active: false, deleted_at: null }] });
+    return Promise.resolve([]);
+  });
+  render(<QueryClientProvider client={new QueryClient()}><UsersPage /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Manage lee@example.test" }));
+  const drawer = within(await screen.findByRole("dialog", { name: "Lee" }));
+  expect(await drawer.findByText("Deactivated by the identity provider")).toBeInTheDocument();
+  fireEvent.click(drawer.getByRole("button", { name: "Show all sign-in history" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Sign-in history" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Lee" }));
+  fireEvent.click(screen.getByRole("button", { name: /Enable lee/ }));
+  const confirmation = within(screen.getByRole("dialog", { name: "Enable lee@example.test?" }));
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  expect(vi.mocked(request).mock.calls.every(([method]) => method === "GET")).toBe(true);
 });

@@ -104,6 +104,7 @@ test("encrypted notes, revocable public status page and display time zones", asy
 
   // Team default and personal override change displayed times; schedules stay UTC.
   await page.goto("/team");
+  await page.getByRole("button", { name: "Policies", exact: true }).click();
   const team = page.getByRole("region", { name: "Team time zone", exact: true });
   await chooseValue(team.getByLabel("Default time zone", { exact: true }), "America/New_York");
   await team.getByRole("button", { name: "Save time zone", exact: true }).click();

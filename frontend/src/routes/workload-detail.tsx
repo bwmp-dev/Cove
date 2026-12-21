@@ -47,6 +47,11 @@ import { PostgresPITR } from "../components/PostgresPITR";
 import { useCapacityGate } from "../components/CapacityCheck";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DeployDialog } from "../components/DeployReview";
+
+import { connectionGraphQuery } from "../api/private-connections";
+import { connectionStates, endpointLabel } from "../lib/connections";
+import { jobScheduleQuery, workloadRuntimeQuery } from "../api/queries";
+import { Dialog } from "../components/ConfirmDialog";
 import { DeleteResource } from "../components/DeleteResource";
 import { LiveLogs } from "../components/LiveLogs";
 import { LogHistory } from "../components/LogHistory";
@@ -65,6 +70,12 @@ import { RuntimeContainers } from "../components/Runtime";
 import { PendingRolloutMessage, StagedRollout, usePendingRollout } from "../components/StagedRollout";
 import { NodeStateLabel, OperationStateLabel } from "../components/status";
 import { PinButton } from "../components/PinButton";
+import { OperationHistory } from "../components/OperationsTable";
+import { useMediaQuery } from "../components/useMediaQuery";
+import { Select } from "../components/Select";
+import { formatAbsolute, formatAbsoluteInZone } from "../lib/format";
+import { ContainerLogs } from "../components/Runtime";
+import { StatusLabel } from "../components/status";
 import { Breadcrumbs, Button, DefinitionList, EmptyState, LoadingRows, MetaList, Notice, PageHeader, QueryError, Section } from "../components/ui";
 import { countLabel, findPlacement } from "../lib/hierarchy";
 import { useOnline } from "../lib/hooks";
@@ -79,6 +90,7 @@ import { ResourceIcon } from "../components/ResourceIcon";
 import { engineName } from "../lib/databases";
 import { isLinkableRoute, isTransportRoute, transportSummary } from "../lib/route-transports";
 import { buttonClass, groupLabelClass, navItemClass, linkClass } from "../lib/styles";
+import { tabLinkClass } from "../lib/styles";
 
 const route = getRouteApi("/app/resources/$resourceId");
 
@@ -131,7 +143,7 @@ function LatestOperation({ operation, kind }: { operation: Operation; kind: "ser
         </div>
       )}
       <OperationResultNotice operation={operation} />
-      <LogViewer operationId={operation.id} active={isActive(operation.state)} />
+      <LogViewer key={operation.id} operationId={operation.id} active={isActive(operation.state)} />
     </div>
   );
 }
@@ -499,7 +511,7 @@ export function WorkloadPage() {
   return (
     <ResourceContext key={workload.data.id} value={workload.data}>
       <ResourceHeader workload={workload.data} />
-      <div className="lg:grid lg:grid-cols-[12.5rem_minmax(0,1fr)]">
+      <div className="min-w-0">
         <ResourceNav workload={workload.data} />
         <div className="min-w-0 pb-2">
           <Outlet />
@@ -699,22 +711,125 @@ function MobileResourceNav({ workload, groups }: { workload: Workload; groups: {
   );
 }
 
+function ResourceMenu({ workload, group }: { workload: Workload; group: { label: string; links: ResourceSection[] } }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const path = useRouterState({select: state=>state.location.pathname});
+  const current = group.links.find(link => link.to.replace("$resourceId",workload.id) === path);
+  useEffect(()=>{
+    const close = (event: Event) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) ref.current.open=false;
+    };
+    function escape(event: KeyboardEvent) {
+      if(event.key === "Escape" && ref.current?.open){
+        ref.current.open = false;
+        ref.current.querySelector("summary")?.focus();
+      }
+    }
+    document.addEventListener("keydown",escape);
+    document.addEventListener("pointerdown",close);
+    document.addEventListener("focusin",close);
+    return ()=>{
+      document.removeEventListener("keydown",escape);
+      document.removeEventListener("pointerdown",close);
+      document.removeEventListener("focusin",close);
+    };
+  },[]);
+  return (
+    <details ref={ref} className="relative">
+      <summary className={tabLinkClass+" cursor-pointer list-none"} data-status={current?"active":"inactive"}>
+        {group.label === "Deploy" ? "Deployment" : group.label}
+        <ChevronDown aria-hidden className="size-3.5"/>
+      </summary>
+      <div className="absolute top-full right-0 z-20 max-h-[65vh] w-60 overflow-y-auto rounded-md border border-line-strong bg-panel p-1 shadow-lg">
+        <SectionLinks workload={workload} links={group.links}/>
+      </div>
+    </details>
+  );
+}
+
 function ResourceNav({ workload }: { workload: Workload }) {
   const groups = resourceSections(workload, can(workload.permissions, "read_secrets") && can(workload.permissions, "edit_configuration"));
+  const path = useRouterState({select: state=>state.location.pathname});
+  const direct = (link: ResourceSection) => link.to.endsWith("/database") || link.to.endsWith("/schedule");
+  const primary = groups.flatMap(g=>g.label==="Monitor" ? g.links : g.links.filter(direct));
   return (
     <>
       <MobileResourceNav workload={workload} groups={groups} />
-      <nav aria-label="Resource sections" className="hidden border-r border-line lg:block">
-        <div className="sticky top-0 flex flex-col gap-4 px-2 py-4">
-          {groups.map((group) => (
-            <div key={group.label} className="flex flex-col gap-0.5">
-              <p className={groupLabelClass}>{group.label}</p>
-              <SectionLinks workload={workload} links={group.links} />
-            </div>
+      <nav key={path} aria-label="Resource sections" className="hidden flex-wrap items-center justify-between gap-x-2 border-b border-line px-4 lg:flex">
+        <div className="flex flex-wrap">
+          {primary.map(({to, label, icon: Icon, exact})=>(
+            <Link key={to} to={to} params={{resourceId:workload.id}} activeOptions={{exact:Boolean(exact)}} className={tabLinkClass}>
+              <Icon aria-hidden className="size-3.5" />{label}
+            </Link>
+          ))}
+        </div>
+        <div className="ml-auto flex">
+          {groups.filter(g=>g.label!=="Monitor").map(group=>(
+            <ResourceMenu key={group.label} workload={workload} group={{...group,links:group.links.filter(link=>!direct(link))}} />
           ))}
         </div>
       </nav>
     </>
+  );
+}
+
+function RunSummary({ workload, runs }: { workload: Workload; runs: Operation[] }) {
+  const schedule = useQuery(jobScheduleQuery(workload.id));
+  const success = runs.find(run => run.state === "succeeded");
+  function nextRun() {
+    if (schedule.data?.ownership_required) return "Owner required";
+    if (workload.manually_stopped) return "Paused";
+    if (schedule.isError && !schedule.data) return "Unavailable";
+    if (schedule.isPending) return "Loading";
+    const next = schedule.data?.next_run_at;
+    if (next && schedule.data) return formatAbsoluteInZone(next, schedule.data.timezone) ?? formatAbsolute(next);
+    return schedule.isError ? "Unavailable" : "Not scheduled";
+  }
+  return (
+    <dl className="grid grid-cols-2 gap-3 border-b border-line px-4 py-3 text-[13px] sm:px-6 md:grid-cols-4 [&_dt]:mb-1 [&_dt]:text-xs [&_dt]:text-fg-muted">
+      <div><dt>Latest run</dt><dd>{runs[0] ? <OperationStateLabel state={runs[0].state} /> : "No recent run"}</dd></div>
+      <div><dt>Last success</dt><dd>{success ? <RelativeTime value={success.created_at} /> : "None in history"}</dd></div>
+      <div><dt>Schedule{schedule.data?.timezone && " (" + schedule.data.timezone + ")"}</dt><dd>
+        <Link to="/resources/$resourceId/schedule" params={{resourceId:workload.id}} className={linkClass}>
+          {schedule.isError ? "Check schedule" : schedule.isPending ? "Loading" : schedule.data.cron || "Off"}
+        </Link>
+      </dd></div>
+      <div><dt>Next run</dt><dd>{nextRun()}</dd></div>
+    </dl>
+  );
+}
+
+function ConnectionPath({ workload }: { workload: Workload }) {
+  const db = workload.database;
+  const graph = useQuery(connectionGraphQuery(workload.project_id, workload.environment_id));
+  const incoming = graph.data?.connections.filter(edge => edge.target.id === workload.id);
+  if (!db) return null;
+  return (
+    <Section title="Connection path" actions={<Link to="/resources/$resourceId/database" params={{resourceId:workload.id}} className={linkClass}>Manage connections</Link>}>
+      <div className="grid items-center gap-4 text-[13px] wrap-anywhere md:grid-cols-3 md:divide-x md:divide-line">
+        <div>
+          <h3 className="mb-1 text-xs text-fg-muted">Private connections</h3>
+          {graph.isPending ? "Loading connections" : graph.isError ? (
+            <QueryError what="private connections" error={graph.error} onRetry={() => void graph.refetch()} />
+          ) : !incoming?.length ? "No incoming connections" : (
+            <ul className="divide-y divide-line">
+              {incoming.map(({id, source, state, port}) => (
+                <li key={id} className="flex flex-wrap justify-between gap-2 py-1 pr-3">
+                  {source.id && !source.restricted ? (
+                    <Link className={linkClass} to="/resources/$resourceId" params={{resourceId:source.id}}>{endpointLabel(source)}</Link>
+                  ) : endpointLabel(source)}
+                  <span>Port {port}</span><StatusLabel {...connectionStates[state]} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div><h3 className="text-xs text-fg-muted">Private endpoint</h3><span className="font-mono">{db.private_host ?? db.host}:{db.port}</span></div>
+        <div><h3 className="text-xs text-fg-muted">{engineName(db.engine)} {db.version}</h3>{workload.name}
+          <Link className={linkClass+" ml-3"} to="/resources/$resourceId/backups" params={{resourceId:workload.id}}>Backups</Link>
+        </div>
+      </div>
+    </Section>
   );
 }
 
@@ -724,14 +839,22 @@ export function ResourceOverview() {
   const projects = useQuery(projectsQuery);
   const kind = workloadKind(workload.kind);
   const active = operations.data ? activeOperation(operations.data, workload.id) : undefined;
-  // An active image check shows its progress here; otherwise housekeeping checks do not replace the latest deployment.
-  const latest = active ?? (operations.data ? latestDeploymentOperation(operations.data, workload.id) : undefined);
-
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <div className="min-w-0">
-        <StagedRollout workload={workload} operationActive={Boolean(active)} />
-        <Section title={active ? "Active operation" : kind === "job" ? "Last run" : "Latest operation"}>
+  const history = operations.data ?? [];
+  const wide = useMediaQuery("(min-width: 80rem)");
+  const deployments = history.filter(op => op.action === "deploy" || op.action === "rollback");
+  const recent = kind === "job" ? deployments : history;
+  const [selectedOutput, setSelectedOutput] = useState("");
+  const selected = deployments.find(op => op.id === selectedOutput);
+  const latest = selected ?? active ?? latestDeploymentOperation(history, workload.id);
+  const [showOutput, setShowOutput] = useState(false);
+  const output = (
+        <Section title={selected ? "Earlier output" : active ? "Active operation" : kind === "job" ? "Last run" : "Latest deployment output"}>
+          {deployments.length > 1 && (
+            <Select aria-label="Choose operation output" value={selected?.id ?? ""} onChange={event => setSelectedOutput(event.target.value)}>
+              <option value="">Follow latest</option>
+              {deployments.slice(1).map(op => <option key={op.id} value={op.id}>{actionLabels[op.action]} / {formatAbsolute(op.created_at)} / {stateLabels[op.state]}</option>)}
+            </Select>
+          )}
           {operations.isPending ? (
             <p className="text-[13px] text-fg-muted">Loading operations</p>
           ) : operations.isError && !operations.data ? (
@@ -744,6 +867,20 @@ export function ResourceOverview() {
             </p>
           )}
         </Section>
+  );
+  return (
+    <>
+      <StagedRollout workload={workload} operationActive={Boolean(active)} />
+      {kind === "job" && <RunSummary workload={workload} runs={deployments} />}
+      <div className="grid min-w-0 gap-x-4 xl:grid-cols-2 xl:px-6 xl:[&_section]:px-0">
+        <Section title="Container logs" actions={<Button className="xl:hidden!" size="sm" onClick={() => setShowOutput(true)}>{kind === "job" ? "Last run" : "Deployment output"}</Button>}>
+          <ContainerLogs key={workload.id} workloadId={workload.id} />
+        </Section>
+        {wide && <div className="min-w-0">{output}</div>}
+      </div>
+      <Dialog drawer open={!wide && showOutput} onClose={()=>setShowOutput(false)} title={workload.name}>{output}</Dialog>
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="min-w-0">
         <Section
           title="Containers"
           description={kind === "job" ? "Containers from the latest run. An exited job container is expected after a run completes." : "Live Docker state on the node."}
@@ -815,6 +952,11 @@ export function ResourceOverview() {
         />
       </Section>
     </div>
+    {workload.database && <ConnectionPath workload={workload} />}
+    {recent.length > 0 && <Section title={kind === "job" ? "Run history" : "Recent operations"} flush>
+      <OperationsTable operations={recent.slice(0,6)} history={history} caption="Recent operations" />
+    </Section>}
+    </>
   );
 }
 
@@ -868,7 +1010,7 @@ export function ResourceOperations() {
           <QueryError what="operations" error={operations.error} onRetry={() => void operations.refetch()} retrying={operations.isFetching} />
         </div>
       ) : history.length > 0 ? (
-        <OperationsTable operations={history} caption={`Operations for ${workload.name}`} />
+        <OperationHistory key={workload.id} history={history} />
       ) : (
         <p className="px-4 py-4 text-[13px] text-fg-muted">No operations in the recent history.</p>
       )}
@@ -890,7 +1032,7 @@ export function ResourceBackups() {
   return (
     <>
       <Section width="form" title="Backups" description="Encrypted snapshots of writable volumes and bind mounts, or online database dumps. Volume snapshots stop containers briefly for consistency.">
-        <Backups workloadId={workload.id} busy={Boolean(active)} rights={backupRights(workload.permissions)} support={{ retention: node ? Boolean(node.capabilities?.backup_retention) : undefined, instanceEngines: node ? Boolean(node.capabilities?.extended_logical_backups) : undefined, transfers: node ? Boolean(node.capabilities?.backup_transfers) : undefined, snapshots: node ? Boolean(node.capabilities?.filesystem_snapshots) : undefined, nodeName: node?.name }} restoreHeld={holdReason(hold, "restore", "Restoring, verifying and copying backups")} verifyHeld={holdReason(hold, "drill", "Verifying and copying backups")} database={workload.database ?? undefined} />
+        <Backups workloadName={workload.name} workloadId={workload.id} busy={Boolean(active)} rights={backupRights(workload.permissions)} support={{ retention: node ? Boolean(node.capabilities?.backup_retention) : undefined, instanceEngines: node ? Boolean(node.capabilities?.extended_logical_backups) : undefined, transfers: node ? Boolean(node.capabilities?.backup_transfers) : undefined, snapshots: node ? Boolean(node.capabilities?.filesystem_snapshots) : undefined, nodeName: node?.name }} restoreHeld={holdReason(hold, "restore", "Restoring, verifying and copying backups")} verifyHeld={holdReason(hold, "drill", "Verifying and copying backups")} database={workload.database ?? undefined} />
       </Section>
       {pitrApplies(workload) && (
         <Section width="form" title="PostgreSQL point-in-time recovery" description="Continuous WAL capture with periodic base backups, restored to a chosen time as a new resource. Separate from the backups above.">
@@ -901,9 +1043,32 @@ export function ResourceBackups() {
   );
 }
 
+function RemovalCheck({ workload }: { workload: Workload }) {
+  const history = useQuery(workloadOperationsQuery(workload.id));
+  const active = Boolean(history.data && activeOperation(history.data, workload.id));
+  const runtime = useQuery(workloadRuntimeQuery(workload.id, active));
+  if (history.isPending) return <LoadingRows label="Checking active operations" rows={1} />;
+  if (history.isError) return <QueryError what="active operations" error={history.error} onRetry={()=>void history.refetch()} retrying={history.isFetching} />;
+  if (active) return <Notice title="Wait for the active operation to finish" />;
+  if (runtime.isError) return <QueryError what="container states" error={runtime.error} onRetry={()=>void runtime.refetch()} retrying={runtime.isFetching} />;
+  if (!runtime.data) return <LoadingRows label="Checking container states" rows={1} />;
+  const live = runtime.data.containers.filter(c=>!["exited", "created", "dead"].includes(c.state));
+  if (live.length) return (
+    <div className="space-y-3">
+      <Notice tone="warn" title={`Stop ${workload.name} before deleting it`}>
+        {live.map(c=>c.name).join(", ")} must stop first. Use Stop in the resource header, then check again.
+      </Notice>
+      <Button onClick={()=>void runtime.refetch()} pending={runtime.isFetching}>Check again</Button>
+      <Button variant="danger" disabled>Delete resource</Button>
+    </div>
+  );
+  return <DeleteResource kind="workload" id={workload.id} />;
+}
+
 export function ResourceSettings() {
   const workload = useResource();
   const session = useSession();
+
   const publishesTemplates = Boolean(session?.is_admin) || managesTeam(currentTeam(session));
   if (!can(workload.permissions, "edit")) {
     return (
@@ -926,7 +1091,7 @@ export function ResourceSettings() {
       <Clone kind="resource" id={workload.id} name={workload.name} />
       {publishesTemplates && !workload.preview_source_id && !workload.database && <SaveAsTemplate workloadId={workload.id} workloadName={workload.name} />}
       <Section width="form" title="Danger zone" tone="danger">
-        <DeleteResource kind="workload" id={workload.id} />
+        <RemovalCheck workload={workload} />
       </Section>
     </>
   );

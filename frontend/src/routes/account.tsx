@@ -1,3 +1,7 @@
+import { AccountTimezone } from "../components/TimezoneSettings";
+import { Dialog } from "../components/ConfirmDialog";
+import { accountSignInMethodsQuery, identitiesQuery, passkeysQuery } from "../api/security";
+import { ViewSwitcher } from "../components/ViewSwitcher";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, UserRound } from "lucide-react";
@@ -8,20 +12,23 @@ import { authConfigQuery } from "../api/queries";
 import { Passkeys, SignInIdentities, TwoStepVerification } from "../components/AccountSecurity";
 import { LoginHistory, loginHistoryDescription } from "../components/LoginHistory";
 import { useUpdateAccount } from "../api/teams";
-import { AccountTimezone } from "../components/TimezoneSettings";
 import { Button, Field, LoadingRows, Notice, PageHeader, Section, SettingRows } from "../components/ui";
 import { formatAbsolute } from "../lib/format";
 import { useOnline } from "../lib/hooks";
-import { passwordError } from "../lib/password";
+import { passwordError, passwordHint } from "../lib/password";
 import { useSession } from "../lib/session";
 import { buttonClass, inputClass } from "../lib/styles";
 
 function SetPasswordGuidance({ action }: { action: string }) {
   const config = useQuery(authConfigQuery);
+  const session = useSession();
+  const identities = useQuery(identitiesQuery);
+  const factors = useQuery(accountSignInMethodsQuery);
+  const onlyGitHub = session?.github_linked && factors.data && !factors.data.passkey_enrolled && identities.data?.every(identity => identity.provider_id === "github");
   return (
-    <Notice title="This account signs in with GitHub only" action={config.data?.email_enabled && <Link to="/forgot-password" className={buttonClass("secondary")}>Email me a reset link</Link>}>
+    <Notice title={onlyGitHub ? "This account signs in with GitHub only" : "This account has no password"} action={config.data?.email_enabled && <Link to="/forgot-password" className={buttonClass("secondary")}>Email me a reset link</Link>}>
       Set a password first to {action}.{" "}
-      {config.data?.email_enabled
+      {config.isPending ? "Checking email delivery." : config.isError ? "Ask an instance administrator for a password reset link." : config.data.email_enabled
         ? "A password reset link sent to your verified email lets you choose one."
         : "Email delivery is not configured, so ask an instance administrator for a password reset link."}
     </Notice>
@@ -160,7 +167,7 @@ function ChangePassword() {
       <Field layout="row" id="current-password" label="Current password">
         <input id="current-password" className={inputClass} type="password" autoComplete="current-password" required value={current} onChange={(event) => setCurrent(event.target.value)} />
       </Field>
-      <Field layout="row" id="new-password" label="New password" hint="16 to 72 bytes.">
+      <Field layout="row" id="new-password" label="New password" hint={passwordHint(password)}>
         <input id="new-password" className={inputClass} type="password" autoComplete="new-password" required value={password} onChange={(event) => setPassword(event.target.value)} aria-describedby="new-password-hint" />
       </Field>
       <Field layout="row" id="confirm-password" label="Confirm new password">
@@ -247,26 +254,183 @@ function Sessions() {
   </>;
 }
 
-export function AccountPage() {
+interface SignInMethod {
+  name: string;
+  value: string | undefined;
+  description?: string;
+  action: string;
+  editor: React.ReactNode;
+}
+
+function useLinkedIdentities() {
   const session = useSession();
+  const identities = useQuery(identitiesQuery);
+  const others = identities.data?.filter((identity) => identity.provider_id !== "github");
+  const rows: SignInMethod[] = [
+    {
+      name: "GitHub",
+      value: session?.github_linked ? "Linked" : "Not linked",
+      action: session?.github_linked ? "Manage" : "Link",
+      editor: session?.github_linked ? <SignInIdentities /> : <LinkGitHub />,
+    },
+    { name: "Other identities", value: others && `${others.length} linked`, action: "Manage", editor: <SignInIdentities /> },
+  ];
+  return { rows, isPending: identities.isPending };
+}
+
+function SignInMethods() {
+  const session = useSession();
+  const factors = useQuery(accountSignInMethodsQuery);
+  const keys = useQuery(passkeysQuery);
+  const identities = useLinkedIdentities();
+  const [editing, setEditing] = useState("");
+  const methods = factors.data;
+  const rows: SignInMethod[] = [
+    { name: "Password", value: session?.has_password ? "Set" : "Not set", action: session?.has_password ? "Change" : "Set up", editor: <ChangePassword /> },
+    {
+      name: "Authenticator app",
+      value: methods && (methods.totp_enrolled ? "Set up" : "Not set up"),
+      action: methods?.totp_enrolled ? "Manage" : "Set up",
+      editor: <TwoStepVerification />,
+    },
+    {
+      name: "Passkeys",
+      value: keys.data && `${keys.data.length} of 20`,
+      description: keys.data?.map((key) => key.name).join(", "),
+      action: keys.data?.length ? "Manage" : "Add passkey",
+      editor: <Passkeys />,
+    },
+    {
+      name: "Recovery codes",
+      value: methods && (methods.totp_enrolled || methods.passkey_enrolled ? `${methods.recovery_codes_remaining} unused` : "Requires a second factor"),
+      action: "Manage",
+      editor: <TwoStepVerification />,
+    },
+    ...identities.rows,
+  ];
+  return (
+    <Section title="Ways to sign in" description="Credentials, second factors and linked identities for this account." flush>
+      <dl className="divide-y divide-line text-[13px]">
+        {rows.map((row) => (
+          <div key={row.name} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+            <dt className="min-w-0 flex-1 basis-32 font-medium">
+              {row.name}
+              {row.description && <p className="text-xs font-normal break-words text-fg-muted">{row.description}</p>}
+            </dt>
+            <dd className="flex flex-wrap items-center gap-3 text-xs text-fg-muted">
+              {row.value ?? (factors.isPending || keys.isPending || identities.isPending ? "Loading" : "Unavailable")}
+              <Button size="sm" aria-label={`${row.action} ${row.name}`} onClick={() => setEditing(row.name)}>
+                {row.action}
+              </Button>
+            </dd>
+          </div>
+        ))}
+        {methods && (
+          <div className="flex flex-wrap justify-between gap-2 px-4 py-3">
+            <dt>Second factor</dt>
+            <dd className="text-fg-muted">{methods.second_factor_required ? "Required" : "Optional"}</dd>
+          </div>
+        )}
+      </dl>
+      <Dialog drawer open={Boolean(editing)} title={editing} onClose={() => setEditing("")}>
+        {rows.find((row) => row.name === editing)?.editor}
+      </Dialog>
+    </Section>
+  );
+}
+
+export function AccountPage() {
+  const [view, setView] = useState("Overview");
+  const session = useSession();
+  const factors = useQuery(accountSignInMethodsQuery);
+  const overview = view === "Overview";
+  const activity = view === "Sessions and history";
+  const sessions = (
+    <Section
+      title="Active sessions"
+      description="Revoking another session signs that browser out on its next request. Use Sign out for this browser. Sessions refresh every 30 seconds."
+      flush
+    >
+      <Sessions />
+    </Section>
+  );
   return (
     <>
-      <PageHeader icon={<UserRound aria-hidden />} title="Account" description={session?.email || "Signed in with the initial administrator password"} />
-      <Profile />
-      <ChangePassword />
-      <AccountTimezone />
-      <TwoStepVerification />
-      <Passkeys />
-      <Section title="Active sessions" description="Revoking another session signs that browser out on its next request. Use Sign out for this browser." width="form" flush>
-        <Sessions />
-      </Section>
-      <Section title="GitHub" width="form">
-        <LinkGitHub />
-      </Section>
-      <SignInIdentities />
-      <Section title="Sign-in history" description={loginHistoryDescription} flush>
-        <LoginHistory userId={null} />
-      </Section>
+      <PageHeader
+        tabs={
+          <>
+            <div className="sm:hidden">
+              <ViewSwitcher
+                label="Account sections"
+                value={activity ? "Sessions" : view}
+                onChange={setView}
+                options={["Overview", "Sessions", "History"].map((label) => ({ value: label, label }))}
+              />
+            </div>
+            <div className="hidden sm:block">
+              <ViewSwitcher
+                label="Account sections"
+                value={overview ? "Overview" : "Sessions and history"}
+                onChange={setView}
+                options={["Overview", "Sessions and history"].map((label) => ({ value: label, label }))}
+              />
+            </div>
+          </>
+        }
+        icon={<UserRound aria-hidden />}
+        title="Account"
+        description={session?.email || "Signed in with the initial administrator password"}
+      />
+      {factors.data?.enrolment_required && (
+        <div className="px-4 pt-5 sm:px-6">
+          <Notice tone="warn" title="Two-step verification is required">
+            Add an authenticator app or a passkey in Ways to sign in to use projects and resources again.
+          </Notice>
+        </div>
+      )}
+      <div hidden={!overview} className="min-w-0">
+        <div className="grid items-start xl:grid-cols-2">
+          <div className="min-w-0">
+            <Profile />
+            <AccountTimezone />
+            {!session?.has_password && <ChangePassword />}
+            <div className="hidden xl:block">{overview && sessions}</div>
+          </div>
+          <div className="min-w-0">
+            <SignInMethods />
+            {overview && (
+              <Section
+                title="Recent sign-ins"
+                description="Most recent attempts from the last 90 days."
+                flush
+                actions={
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setView("History");
+                      requestAnimationFrame(() => document.getElementById("account-history")?.focus());
+                    }}
+                  >
+                    View all
+                  </Button>
+                }
+              >
+                <LoginHistory userId={null} recent />
+              </Section>
+            )}
+          </div>
+        </div>
+      </div>
+      {!overview && (
+        <>
+          <div className={view === "History" ? "hidden sm:block" : undefined}>{sessions}</div>
+          <div id="account-history" tabIndex={-1} className={view !== "History" ? "hidden sm:block" : undefined}>
+            <Section title="Sign-in history" description={loginHistoryDescription} flush>
+              <LoginHistory userId={null} />
+            </Section>
+          </div>
+        </>
+      )}
     </>
   );
 }

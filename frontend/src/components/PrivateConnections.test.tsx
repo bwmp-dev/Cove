@@ -52,7 +52,7 @@ function renderGraph() {
   }
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <EnvironmentResources projectId="p" environmentId="e1" title="Resources in production" description="" resources={[]} empty={<p>Empty</p>} canCreate={false} />
+      <EnvironmentResources projectId="p" environmentId="e1" scopeName="production" title="Resources in production" description="" resources={[]} empty={<p>Empty</p>} canCreate={false} />
     </QueryClientProvider>,
   );
 }

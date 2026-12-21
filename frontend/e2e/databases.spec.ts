@@ -85,12 +85,16 @@ async function api<T>(page: Page, method: "GET" | "POST" | "PUT" | "DELETE", pat
 async function createDatabase(page: Page, environmentURL: string, name: string, engine: RegExp, version?: string) {
   await page.goto(environmentURL);
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-  await page.getByRole("button", { name: "Managed database", exact: true }).click();
-  await page.getByLabel("Name", { exact: true }).fill(name);
-  await chooseOption(page.getByRole("combobox", { name: "Node" }), "ready-browser-worker");
+  await page.getByRole("radio", { name: /^Managed database/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("radio", { name: engine }).check();
   if (version) await page.getByRole("group", { name: "Version" }).getByRole("radio", { name: new RegExp(`^${version.replaceAll(".", "\\.")}`) }).check();
-  await page.getByRole("button", { name: "Create database", exact: true }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   return idFrom(page.url());
 }
@@ -228,7 +232,8 @@ for (const engine of engines) {
     const environmentURL = await createProject(page, `${engine.name} database project`);
     if (engine.name === "PostgreSQL") {
       await page.getByRole("link", { name: "New resource", exact: true }).first().click();
-      await page.getByRole("button", { name: "Managed database", exact: true }).click();
+      await page.getByRole("radio", { name: /^Managed database/ }).check();
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
       // Keyboard: the engine choices are native radios, so arrow keys move the selection.
       await page.getByRole("radio", { name: /^PostgreSQL/ }).focus();
       await page.keyboard.press("Space");
@@ -512,12 +517,18 @@ test("Garage add-on provisions a scoped bucket and backup destination, and revoc
   await page.getByRole("link", { name: "New resource", exact: true }).first().click();
   await page.getByPlaceholder("Search templates").fill("Garage");
   await page.getByRole("button", { name: /Garage/ }).first().click();
-  await page.getByRole("button", { name: /Review configuration/ }).click();
-  await chooseOption(page.getByRole("combobox", { name: "Node" }), "ready-browser-worker");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Configure Garage/ })).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("radio", { name: /^ready-browser-worker/ }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review and save", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create resource", exact: true }).click();
   await expect(page.getByRole("heading", { name: /garage/i })).toBeVisible();
   const garage = idFrom(page.url());
-  await page.goto(`/resources/${garage}/domains`);
+  const sections = page.getByRole("navigation", { name: "Resource sections" });
+  await sections.getByText("Configure", { exact: true }).click();
+  await sections.getByRole("link", { name: "Domains", exact: true }).click();
   await page.getByRole("button", { name: "Add route", exact: true }).click();
   await page.getByLabel("Hostname", { exact: true }).last().fill(domain);
   await page.getByLabel("Compose service", { exact: true }).last().fill("garage");
@@ -528,9 +539,10 @@ test("Garage add-on provisions a scoped bucket and backup destination, and revoc
   const garageBridge = network(garage);
   attachWorker(garageBridge);
 
+  // A clean worker has not built the private backup helper yet. This consumer only needs its rclone version.
   const consumerCompose = `services:
   app:
-    image: cove-backup-remote:restic0.19.1-rclone1.76.0
+    image: rclone/rclone:1.76.0
     entrypoint: [sh, -c]
     command:
       - |

@@ -164,29 +164,49 @@ func (s *Server) createWorkload(w http.ResponseWriter, r *http.Request) {
 	respond(w, 201, map[string]string{"id": id})
 }
 func (s *Server) listWorkloads(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query(r.Context(), "SELECT w.id,w.name,w.node_id,n.name,w.kind,COALESCE(e.id,''),COALESCE(e.name,''),COALESCE(p.name,''),w.project_id,cove_permission_names($1,w.team_id,COALESCE(p.id,''),COALESCE(e.id,''),$3,$4) FROM workloads w JOIN nodes n ON n.id=w.node_id LEFT JOIN environments e ON e.id=w.environment_id JOIN projects p ON p.id=w.project_id WHERE w.team_id=$2 AND ($3 OR cove_access($1,w.team_id,COALESCE(p.id,''),COALESCE(e.id,''))>0) ORDER BY w.created_at", actor(r).ID, actor(r).Team, actor(r).Admin, permissionCatalogue)
+	rows, err := s.DB.Query(r.Context(), `
+		SELECT w.id,w.name,w.node_id,n.name,w.kind,COALESCE(e.id,''),COALESCE(e.name,''),p.name,w.project_id,
+		       cove_permission_names($1,w.team_id,p.id,COALESCE(e.id,''),$3,$4),
+		       w.manually_stopped, EXISTS(SELECT 1 FROM previews WHERE workload_id=w.id),
+		       EXISTS(SELECT 1 FROM operations WHERE workload_id=w.id AND action IN ('deploy','rollback') AND state='succeeded'),
+		       to_json(latest)
+		FROM workloads w
+		JOIN nodes n ON n.id=w.node_id
+		LEFT JOIN environments e ON e.id=w.environment_id
+		JOIN projects p ON p.id=w.project_id
+		LEFT JOIN LATERAL (
+			SELECT id,action,state,created_at FROM operations WHERE workload_id=w.id
+			  AND (state IN ('queued','running') OR action NOT IN ('image_check','image_scan','build','idle_policy','registry_maintenance','suspend','resume'))
+			ORDER BY created_at DESC, id DESC LIMIT 1
+		) latest ON true
+		WHERE w.team_id=$2 AND ($3 OR cove_access($1,w.team_id,p.id,COALESCE(e.id,''))>0)
+		ORDER BY w.created_at`, actor(r).ID, actor(r).Team, actor(r).Admin, permissionCatalogue)
 	if err != nil {
 		http.Error(w, "database unavailable", 503)
 		return
 	}
 	defer rows.Close()
 	type item struct {
-		ProjectID     string   `json:"project_id"`
-		EnvironmentID string   `json:"environment_id"`
-		Environment   string   `json:"environment"`
-		Project       string   `json:"project"`
-		ID            string   `json:"id"`
-		Name          string   `json:"name"`
-		NodeID        string   `json:"node_id"`
-		Node          string   `json:"node"`
-		Kind          string   `json:"kind"`
-		Permissions   []string `json:"permissions"`
+		ManuallyStopped bool            `json:"manually_stopped"`
+		Preview         bool            `json:"preview"`
+		Deployed        bool            `json:"deployed"`
+		LastOperation   json.RawMessage `json:"last_operation"`
+		ProjectID       string          `json:"project_id"`
+		EnvironmentID   string          `json:"environment_id"`
+		Environment     string          `json:"environment"`
+		Project         string          `json:"project"`
+		ID              string          `json:"id"`
+		Name            string          `json:"name"`
+		NodeID          string          `json:"node_id"`
+		Node            string          `json:"node"`
+		Kind            string          `json:"kind"`
+		Permissions     []string        `json:"permissions"`
 	}
 	out := []item{}
 	for rows.Next() {
 		var v item
 		var names []string
-		if err = rows.Scan(&v.ID, &v.Name, &v.NodeID, &v.Node, &v.Kind, &v.EnvironmentID, &v.Environment, &v.Project, &v.ProjectID, &names); err != nil {
+		if err = rows.Scan(&v.ID, &v.Name, &v.NodeID, &v.Node, &v.Kind, &v.EnvironmentID, &v.Environment, &v.Project, &v.ProjectID, &names, &v.ManuallyStopped, &v.Preview, &v.Deployed, &v.LastOperation); err != nil {
 			http.Error(w, "could not read workloads", 500)
 			return
 		}

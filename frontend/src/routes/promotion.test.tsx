@@ -6,6 +6,9 @@ import { ApiError, request } from "../api/client";
 import type { Operation, Workload, WorkloadSummary } from "../api/types";
 import { Promotion } from "./promotion";
 
+HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+HTMLDialogElement.prototype.close = function () { this.open = false; };
+
 const target: Partial<Workload> = { id: "prod", name: "web", project_id: "p1", kind: "service", permissions: ["read", "edit"] };
 const source: Partial<WorkloadSummary> = { id: "stage", name: "web", project_id: "p1", kind: "service", environment: "staging", permissions: ["read", "edit"] };
 
@@ -42,7 +45,7 @@ async function chooseRelease() {
 it("waits for a running image check on the source before allowing promotion", async () => {
   serve({ stage: () => Promise.resolve([operation("stage", "image_check", "running")]) });
   await chooseRelease();
-  const button = screen.getByRole("button", { name: "Promote release" });
+  const button = screen.getByRole("button", { name: "Review promotion" });
   expect(await screen.findByText(/source resource has a check images operation running/)).toBeInTheDocument();
   expect(button).toBeDisabled();
   expect(screen.getByRole("link", { name: "View operation" })).toBeInTheDocument();
@@ -53,7 +56,7 @@ it("waits for an active operation on the target", async () => {
   serve({ prod: () => Promise.resolve([operation("prod", "deploy", "queued")]) });
   await chooseRelease();
   expect(await screen.findByText(/target resource has a deploy operation queued/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Promote release" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Review promotion" })).toBeDisabled();
 });
 
 it("does not treat unknown operation status as idle", async () => {
@@ -61,15 +64,16 @@ it("does not treat unknown operation status as idle", async () => {
   await chooseRelease();
   expect(await screen.findByText("Could not load source resource operations")).toBeInTheDocument();
   expect(screen.getByText(/Checking for active operations on the target resource/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Promote release" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Review promotion" })).toBeDisabled();
 });
 
 it("promotes once both resources are idle and keeps the conflict message for a race", async () => {
   serve({}, () => Promise.reject(new ApiError(409, "Wait for active operations on both resources")));
   await chooseRelease();
-  const button = screen.getByRole("button", { name: "Promote release" });
+  const button = screen.getByRole("button", { name: "Review promotion" });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: "Promote release" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/workloads/prod/promote", { source_id: "stage", release: "rel-1", registry_repository: "" }));
   expect(await screen.findByText("Wait for active operations on both resources")).toBeInTheDocument();
 });

@@ -1,9 +1,9 @@
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useGitHubStart } from "../api/auth";
-import { errorMessage, isStatus, request } from "../api/client";
+import { errorMessage, isStatus } from "../api/client";
 import {
   directoryKeys,
   directoryTeamsQuery,
@@ -46,7 +46,7 @@ import { choiceClass, describedBy, inputClass, tableHeadClass, tableRowClass } f
 import { ReauthFields, useReauth } from "./AccountSecurity";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MappingEditor, MappingList } from "./DirectoryMappings";
-import type { AppInfo } from "./GitHubApp";
+import { githubAppQuery, type Installation } from "../api/integrations";
 import { RelativeTime } from "./RelativeTime";
 import { Select } from "./Select";
 import { StatusLabel } from "./status";
@@ -54,10 +54,8 @@ import { Button, Field, LoadingRows, MetaList, Notice, QueryError, Section, Swit
 
 const maxSources = 8;
 
-type Installation = NonNullable<AppInfo["installations"]>[number];
 
 // Shares the GitHub App settings cache entry used by the Integrations page.
-const githubAppQuery = queryOptions({ queryKey: ["github-app"], queryFn: ({ signal }) => request<AppInfo>("GET", "/api/github/app", undefined, signal) });
 
 function summaryText(summary: ReportSummary) {
   const parts = [];

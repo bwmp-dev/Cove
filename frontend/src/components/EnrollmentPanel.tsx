@@ -91,6 +91,14 @@ export function EnrollmentPanel({ enrollment: initial, nodeId, initialState, onC
         </div>
       )}
 
+      {showCommand && <details className="mt-4 text-[13px] text-fg-muted">
+        <summary className="cursor-pointer font-medium text-fg">Worker did not register?</summary>
+        <ol className="mt-2 list-decimal space-y-2 pl-5">
+          <li>Check DNS and outbound HTTPS from the worker to Cove.</li>
+          <li>Run the command in an interactive shell so sudo can prompt for a password.</li>
+          <li>On systems without apt, install Docker with the Compose v2 plugin first.</li>
+        </ol>
+      </details>}
       <div className="mt-5 border-t border-line pt-4" aria-live="polite">
         <h3 className="text-xs font-medium text-fg-subtle">Node status</h3>
         {!node ? (

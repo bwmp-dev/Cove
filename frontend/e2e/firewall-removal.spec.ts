@@ -60,6 +60,7 @@ test("firewall removal: mocked residue preview, cancellation, confirmation, ambi
   const applies = () => posts.filter((post) => post.path === firewall);
 
   await page.goto(panelPath(`/nodes/${node.id}`));
+  await page.getByRole("group", { name: "Node details" }).getByRole("button", { name: "Manage", exact: true }).click();
   const section = page.getByRole("region", { name: "Host firewall" });
   await section.getByRole("button", { name: "Inspect", exact: true }).click();
   await expect(section.getByText("Stop managing the firewall", { exact: true })).toBeVisible();

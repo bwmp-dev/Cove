@@ -54,6 +54,55 @@ it("shows a recipient its granted domains without owner controls", async () => {
   expect(screen.queryByLabelText("API token")).not.toBeInTheDocument();
 });
 
+it("reviews imported domains individually and allows keeping one private", async () => {
+  const additional = [
+    { ...zone, zone_id: "b".repeat(32), domain: "example.net", shares: [] },
+    { ...zone, zone_id: "c".repeat(32), domain: "example.org", shares: [] },
+  ];
+  let imported = false;
+  vi.mocked(request).mockImplementation((method, path) => {
+    if (path === "/api/cloudflare/oauth") return Promise.resolve({ configured: true });
+    if (path === "/api/cloudflare/connections") return Promise.resolve([{ id: "saved", name: "Account", kind: "oauth" }]);
+    if (path === "/api/cloudflare/connections/saved/zones") {
+      if (method === "GET") return Promise.resolve([zone, ...additional].map(item => ({ id: item.zone_id, name: item.domain })));
+      imported = true;
+      return Promise.resolve({connected: 2});
+    }
+    if (method === "GET") return Promise.resolve(imported ? [zone, ...additional] : [zone]);
+    return Promise.resolve({ ok: true });
+  });
+  render(<QueryClientProvider client={new QueryClient()}><CloudflareSettings /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", {name: "Choose domains"}));
+  expect(await screen.findByRole("checkbox", {name: "example.com"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", {name: "example.net"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "example.org"}));
+  fireEvent.click(screen.getByRole("button", {name: "Connect selected domains (2)"}));
+  expect(await screen.findByText("Share domains from example.net")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", {name: "Full domain access for First team"}));
+  fireEvent.click(screen.getByRole("button", {name: "Save team access"}));
+  expect(await screen.findByText("Share domains from example.org")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", {name: "Finish setup"}));
+  expect(await screen.findByRole("button", {name: "Choose domains"})).toBeInTheDocument();
+  expect(vi.mocked(request).mock.calls.filter(([method]) => method === "PUT")).toEqual([
+    ["PUT", `/api/cloudflare/${"b".repeat(32)}/shares`, { shares: [{ team_id: "one", domains: ["example.net", "*.example.net"] }] }],
+  ]);
+});
+
+it("reports saved diagnostics without offering recipients private controls", async () => {
+  vi.mocked(request).mockImplementation((_method, path) => Promise.resolve(
+    path === "/api/cloudflare" ? [{ ...zone, can_manage: false, error: "Contact the connection owner" }] :
+    path === "/api/cloudflare/oauth" ? {configured: true} : []
+  ));
+  render(<QueryClientProvider client={new QueryClient()}><CloudflareSettings /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Diagnostics" }));
+  expect(screen.getByText("Contact the connection owner")).toBeInTheDocument();
+  expect(screen.getByText("First team")).toBeInTheDocument();
+  expect(screen.queryByText("Worker public addresses")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", {name: "Share domains"})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", {name: "Refresh status"}));
+  expect(vi.mocked(request).mock.calls.every(([method]) => method === "GET")).toBe(true);
+});
+
 it("lets the zone owner follow DNS challenge cleanup, including records of deleted resources", async () => {
   const challenges = { more: false, items: [
     { id: "c1", issuer_id: null, workload_id: null, zone_id: zone.zone_id, hostname: "_acme-challenge.gone.example.com", phase: "cleanup", cleanup_requested: true, last_error: "", next_check_at: null, created_at: "2026-11-20T10:00:00Z" },

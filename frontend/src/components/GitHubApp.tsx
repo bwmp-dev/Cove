@@ -1,3 +1,4 @@
+import { githubAppQuery, type AppInfo, type Installation } from "../api/integrations";
 import { Checkbox } from "./Checkbox";
 import { Select } from "./Select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,8 +18,6 @@ import { RelativeTime } from "./RelativeTime";
 import { shortId } from "../lib/format";
 import { Button, Field, LoadingRows, Notice, QueryError, Section, SettingRow, SettingRows, Subsection, SwitchField } from "./ui";
 
-interface Installation { id: number; account: string; team_ids: string[]; can_manage: boolean; shared_with_current_team: boolean }
-export interface AppInfo { configured: boolean; user_auth_configured?: boolean; callback_url?: string; slug?: string; install_url?: string; installations?: Installation[] }
 interface Repository { id: number; full_name: string; clone_url: string; default_branch: string; installation_id: number }
 interface ReportingRecord { operation_id: string; reported_state: OperationState | ""; error: string; next_attempt_at: string }
 interface Reporting { enabled: boolean; reports: ReportingRecord[] }
@@ -89,7 +88,7 @@ function InstallationAssignments({ installations }: { installations: Installatio
 
 export function GitHubAppSetup() {
   const session = useSession();
-  const app = useQuery({ queryKey: ["github-app"], queryFn: ({ signal }) => request<AppInfo>("GET", "/api/github/app", undefined, signal) });
+  const app = useQuery(githubAppQuery);
   if (app.isPending) return <LoadingRows label="Loading GitHub App" rows={3} />;
   if (app.isError) return <div className="p-4"><QueryError what="the GitHub App" error={app.error} onRetry={() => void app.refetch()} retrying={app.isFetching} /></div>;
   if (app.data.configured) return <GitHubAppConnections app={app.data} />;
