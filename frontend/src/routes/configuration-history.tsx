@@ -1,4 +1,4 @@
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "../components/RelativeTime";
 import { ConfigurationLinks } from "../components/ConfigurationLinks";
 import { Button } from "../components/ui";
 import { useState } from "react";
@@ -48,7 +48,7 @@ function RevisionDetails({ revision, resourceId }: { revision: Revision; resourc
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm font-medium">{revision.baseline ? "Earliest retained configuration" : "Configuration updated"}</p>
-      <time className="text-xs text-fg-muted" dateTime={revision.created_at}>{formatAbsolute(revision.created_at)}</time>
+      <time className="text-xs text-fg-muted" dateTime={revision.created_at}><AbsoluteTime value={revision.created_at} /></time>
     </div>
     {revision.baseline ? <p className="text-xs text-fg-muted">Comparison starts with this revision.</p> : <>
       <p className="break-all text-xs text-fg-muted">{revision.changes.join(", ") || "No setting values changed."}</p>

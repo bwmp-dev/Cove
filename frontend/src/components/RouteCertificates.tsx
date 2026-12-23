@@ -4,20 +4,20 @@ import { errorMessage, isStatus } from "../api/client";
 import { useDeleteCertificate, useUploadCertificate } from "../api/certificates";
 import type { CertificateIssuer, Route, RouteCertificate } from "../api/types";
 import { certificateLimits, certificateSource, certificateStatus, certificateStatuses, validateCertificateDraft, type CertificateDraft, type CertificateDraftErrors } from "../lib/certificates";
-import { formatAbsolute } from "../lib/format";
+import { formatAbsolute, formatTime } from "../lib/format";
+import { useDisplayTimeZone } from "../lib/timezone";
 import { useNow, useOnline } from "../lib/hooks";
 import { describedBy, inputClass } from "../lib/styles";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { StatusLabel } from "./status";
 import { Button, Field, LoadingRows, Notice, QueryError, Section } from "./ui";
 
-const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
-
 function CertificateDate({ value }: { value: string }) {
   const time = Date.parse(value);
+  const timeZone = useDisplayTimeZone();
   return (
-    <time dateTime={value} title={formatAbsolute(value)} className="whitespace-nowrap">
-      {Number.isFinite(time) ? dateFormat.format(time) : "an unknown date"}
+    <time dateTime={value} title={formatAbsolute(value, timeZone)} className="whitespace-nowrap">
+      {Number.isFinite(time) ? formatTime(time, { dateStyle: "medium" }, timeZone) : "an unknown date"}
     </time>
   );
 }

@@ -22,7 +22,7 @@ export function FilterToolbar({ label, search, onSearch, searchPlaceholder, chil
   const searchId = `${label.toLowerCase().replace(/\W+/g, "-")}-search`;
   return (
     <search aria-label={label} className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
-      <div className="relative w-full sm:w-64">
+      <div className="relative w-full sm:w-auto sm:max-w-64 sm:min-w-48 sm:flex-1">
         <label htmlFor={searchId} className="sr-only">
           {searchPlaceholder}
         </label>
@@ -36,7 +36,7 @@ export function FilterToolbar({ label, search, onSearch, searchPlaceholder, chil
           Reset filters
         </Button>
       )}
-      <p role="status" className="ml-auto text-xs text-fg-muted tabular-nums">
+      <p role="status" className="ml-auto text-xs whitespace-nowrap text-fg-muted tabular-nums">
         {summary}
       </p>
     </search>
@@ -45,7 +45,7 @@ export function FilterToolbar({ label, search, onSearch, searchPlaceholder, chil
 
 export function FilterSelect({ id, label, value, onChange, children }: { id: string; label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
   return (
-    <div className="min-w-0 flex-1 basis-36 sm:w-48 sm:flex-none sm:basis-auto">
+    <div className="min-w-0 flex-1 basis-36 sm:w-40 sm:flex-none sm:basis-auto">
       <label htmlFor={id} className="sr-only">
         {label}
       </label>

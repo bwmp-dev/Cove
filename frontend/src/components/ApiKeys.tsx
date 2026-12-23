@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { accessTokenScopesQuery, accessTokensQuery, useCreateAccessToken, useRevokeAccessToken, type AccessToken, type ApiScope, type ApiScopeLevel } from "../api/access-tokens";
 import { errorMessage } from "../api/client";
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
 import { useNow, useOnline } from "../lib/hooks";
 import { currentTeam, managesTeam, permissionLabel } from "../lib/permissions";
 import { useSession } from "../lib/session";
@@ -109,7 +109,7 @@ function IssuedKey({ token, expiresAt, onDone }: { token: string; expiresAt: str
   useEffect(() => field.current?.focus(), []);
   return (
     <div className="min-w-0 space-y-3">
-      <Notice title="Copy this API key now">It will not be shown again. It expires {formatAbsolute(expiresAt)}.</Notice>
+      <Notice title="Copy this API key now">It will not be shown again. It expires <AbsoluteTime value={expiresAt} />.</Notice>
       <Field id="issued-api-key" label="New API key">
         <input id="issued-api-key" ref={field} className={`${inputClass} font-mono`} readOnly type="password" value={token} />
       </Field>
@@ -276,7 +276,7 @@ export function ApiKeyList() {
                     <p className="text-xs break-words text-fg-muted">
                       {owner}
                       {token.user_id !== session?.user_id && " · created by another member"}
-                      <span className="md:hidden"> · {expired ? "Expired" : "Expires"} {formatAbsolute(token.expires_at)}</span>
+                      <span className="md:hidden"> · {expired ? "Expired" : "Expires"} <AbsoluteTime value={token.expires_at} /></span>
                     </p>
                     <p className="mt-1 font-mono text-xs break-words text-fg-muted">{token.scopes.join(" ")}</p>
                     {expired && (
@@ -285,7 +285,7 @@ export function ApiKeyList() {
                       </p>
                     )}
                   </td>
-                  <td className="hidden py-2 pr-4 text-right align-top text-[13px] whitespace-nowrap text-fg-muted tabular-nums md:table-cell">{formatAbsolute(token.expires_at)}</td>
+                  <td className="hidden py-2 pr-4 text-right align-top text-[13px] whitespace-nowrap text-fg-muted tabular-nums md:table-cell"><AbsoluteTime value={token.expires_at} /></td>
                   <td className="py-2 pr-4 text-right align-top">
                     <Button size="sm" variant="danger" disabled={!online || revoke.isPending} onClick={() => setSelected(token)}>
                       Revoke<span className="sr-only"> {token.name}</span>

@@ -289,19 +289,26 @@ function Directory({ projects, resources }: { projects: Project[]; resources: Wo
             className={expanded === project.id ? "col-span-full min-w-0 border-b border-line bg-panel" : "min-w-0 border-b border-line"}
           >
             <div className="flex min-h-11 items-center gap-2 text-[13px]">
-              <StatusDot tone={status?.tone ?? "neutral"} />
-              <Link
-                className="min-w-0 flex-1 truncate font-medium hover:underline"
-                title={project.name}
-                to="/projects/$projectId"
-                params={{ projectId: project.id }}
-              >
-                {project.name}
-              </Link>
-              <span className="sr-only">{status?.label ?? "No resources"}</span>
-              <span className="text-xs text-fg-muted tabular-nums" title="Environments / resources">
-                {project.environments.length} / {items.length}
-              </span>
+              <div className="min-w-0 flex-1 py-2">
+                <Link
+                  className="block truncate rounded font-medium hover:underline"
+                  title={project.name}
+                  to="/projects/$projectId"
+                  params={{ projectId: project.id }}
+                >
+                  {project.name}
+                </Link>
+                <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-muted tabular-nums">
+                  {status && (
+                    <>
+                      <StatusDot tone={status.tone} />
+                      <span>{status.label}</span>
+                      <span aria-hidden>·</span>
+                    </>
+                  )}
+                  <span>{items.length ? countLabel(items.length, "resource") : "No resources"}</span>
+                </p>
+              </div>
               <button
                 type="button"
                 className="p-1.5 pointer-coarse:p-3 text-fg-subtle hover:text-fg aria-pressed:text-warn"

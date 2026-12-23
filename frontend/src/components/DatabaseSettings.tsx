@@ -18,7 +18,6 @@ import {
   type PublicAccessDraft,
   type PublicAccessErrors,
 } from "../lib/databases";
-import { formatAbsolute } from "../lib/format";
 import { useOnline, useReviewed } from "../lib/hooks";
 import type { Tone } from "../lib/nodes";
 import { activeOperation } from "../lib/operations";
@@ -270,7 +269,7 @@ function PublicAccessSetting({ workload, details, editor, blocked }: { workload:
                 {
                   term: "Certificate",
                   value: (
-                    <span className="text-xs" title={formatAbsolute(access.expires_at)}>
+                    <span className="text-xs">
                       <ExpiryTime value={access.expires_at} />
                     </span>
                   ),

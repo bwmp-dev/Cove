@@ -83,7 +83,7 @@ it("lets an instance administrator recover a team they do not own", async () => 
 it("filters members by name, email or role without changing ownership rules", async () => {
   serve();
   renderMembers(owned);
-  const search = await screen.findByRole("searchbox", { name: "Search members" });
+  const search = await screen.findByRole("searchbox", { name: "Search name, email or role" });
   fireEvent.change(search, { target: { value: " OWNER " } });
   expect(screen.getByText("Last owner, cannot be removed")).toBeInTheDocument();
   expect(screen.queryByText("bob@example.com")).not.toBeInTheDocument();

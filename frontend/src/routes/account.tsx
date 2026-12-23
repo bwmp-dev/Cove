@@ -13,7 +13,7 @@ import { Passkeys, SignInIdentities, TwoStepVerification } from "../components/A
 import { LoginHistory, loginHistoryDescription } from "../components/LoginHistory";
 import { useUpdateAccount } from "../api/teams";
 import { Button, Field, LoadingRows, Notice, PageHeader, Section, SettingRows } from "../components/ui";
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "../components/RelativeTime";
 import { useOnline } from "../lib/hooks";
 import { passwordError, passwordHint } from "../lib/password";
 import { useSession } from "../lib/session";
@@ -246,7 +246,7 @@ function Sessions() {
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium text-fg">{session.current ? "This browser" : "Other session"}</p>
           <p className="break-all text-xs text-fg-muted">{session.user_agent || "Browser details unavailable for this sign-in"}</p>
-          <p className="text-xs text-fg-muted">Expires {formatAbsolute(session.expires_at)}</p>
+          <p className="text-xs text-fg-muted">Expires <AbsoluteTime value={session.expires_at} /></p>
         </div>
         {!session.current && <Button size="sm" disabled={!online || revoke.isPending} onClick={() => revoke.mutate(session.id)}>Revoke session</Button>}
       </li>)}

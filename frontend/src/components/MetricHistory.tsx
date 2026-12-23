@@ -4,7 +4,8 @@ import { RotateCw } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { errorMessage, isStatus } from "../api/client";
 import { nodeMetricsQuery, workloadMetricsQuery, type DeployMarker, type MetricHistory, type MetricRange } from "../api/telemetry";
-import { formatAbsolute, formatTime } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
+import { formatTime } from "../lib/format";
 import { useDisplayTimeZone } from "../lib/timezone";
 import { actionLabels } from "../lib/operations";
 import { listLinkClass } from "../lib/styles";
@@ -87,7 +88,7 @@ function HistoryState<T>({ query, what, empty, children }: { query: UseQueryResu
     <div className="space-y-4 p-4">
       {query.isError && (
         <Notice tone="warn" title="Could not refresh">
-          Showing samples loaded at {formatAbsolute(new Date(query.dataUpdatedAt).toISOString())}. {errorMessage(query.error)}
+          Showing samples loaded at <AbsoluteTime value={new Date(query.dataUpdatedAt).toISOString()} />. {errorMessage(query.error)}
         </Notice>
       )}
       {history.limited && (
@@ -208,7 +209,7 @@ function DeployMarkers({ markers, start }: { markers: DeployMarker[]; start: num
             <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <OperationStateLabel state={marker.state} />
               <time dateTime={marker.timestamp} className="text-xs text-fg-muted tabular-nums">
-                {formatAbsolute(marker.timestamp)}
+                <AbsoluteTime value={marker.timestamp} />
               </time>
             </span>
           </li>

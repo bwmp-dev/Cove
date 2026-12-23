@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { activityQuery, type ActivityItem } from "../api/organization";
 import type { OperationAction, OperationState } from "../api/types";
@@ -7,15 +8,24 @@ import { actionLabels, stateLabels } from "../lib/operations";
 import { listLinkClass } from "../lib/styles";
 import { RelativeTime } from "./RelativeTime";
 import { OperationStateLabel, StatusLabel } from "./status";
-import { EmptyState, LoadingRows, QueryError, Section } from "./ui";
+import { Button, EmptyState, LoadingRows, QueryError, Section } from "./ui";
 
 function isOperationState(state: string): state is OperationState {
   return state in stateLabels;
 }
 
+// Audit actions are route patterns such as "PUT /api/workloads/{id}/limits". What remains after the entity names the
+// area that changed; the full pattern stays in the audit log.
+function configurationArea(action: string) {
+  const path = action.split(" /api/")[1];
+  if (path === undefined) return action.replace(/[._]/g, " ");
+  return path.split("/").slice(1).filter((part) => !part.startsWith("{")).join(" ").replaceAll("-", " ");
+}
+
 function actionLabel(item: ActivityItem) {
   if (item.kind === "operation") return item.action in actionLabels ? actionLabels[item.action as OperationAction] : item.action;
-  return "Configuration change";
+  const detail = configurationArea(item.action);
+  return detail ? `Configuration change · ${detail}` : "Configuration change";
 }
 
 function ActivityState({ item }: { item: ActivityItem }) {
@@ -40,17 +50,19 @@ function ActivityRow({ item }: { item: ActivityItem }) {
         </p>
         <p className="mt-0.5 text-xs text-fg-muted">
           {actionLabel(item)}
-          {item.kind === "configuration" && <span className="ml-1.5 font-mono break-all text-fg-subtle">{item.action}</span>}
         </p>
       </div>
       <ActivityState item={item} />
-      <RelativeTime value={item.created_at} className="w-24 text-right text-xs text-fg-muted tabular-nums" />
+      <RelativeTime value={item.created_at} className="text-xs text-fg-muted tabular-nums sm:w-24 sm:text-right" />
     </li>
   );
 }
 
 // Names and links are filtered by the server to the viewer's current grants; actors and values are never included.
+const collapsedRows = 10;
+
 export function ActivityFeed() {
+  const [showAll, setShowAll] = useState(false);
   const activity = useQuery(activityQuery);
   let body;
   if (activity.isPending) {
@@ -72,10 +84,17 @@ export function ActivityFeed() {
           </div>
         )}
         <ul aria-label="Activity" className="divide-y divide-line">
-          {activity.data.map((item) => (
+          {(showAll ? activity.data : activity.data.slice(0, collapsedRows)).map((item) => (
             <ActivityRow key={`${item.kind}-${item.id}`} item={item} />
           ))}
         </ul>
+        {activity.data.length > collapsedRows && (
+          <div className="border-t border-line px-1 py-1.5">
+            <Button size="sm" variant="ghost" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+              {showAll ? "Show fewer" : `Show all ${activity.data.length}`}
+            </Button>
+          </div>
+        )}
       </>
     );
   }

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
-import { Section } from "./ui";
+import { PageHeader, Section } from "./ui";
 
 it("keeps collapsed settings mounted behind a summary and toggles them from the heading", async () => {
   const user = userEvent.setup();
@@ -29,4 +29,13 @@ it("keeps collapsed settings mounted behind a summary and toggles them from the 
   await user.click(toggle);
   await user.click(toggle);
   expect(screen.getByLabelText("Freeze starts")).toHaveValue("draft edit");
+});
+
+it("names the browser tab after the page and resets it when the page goes away", () => {
+  const { rerender, unmount } = render(<PageHeader title="Nodes" />);
+  expect(document.title).toBe("Nodes · Cove");
+  rerender(<PageHeader title="api" documentTitle="Logs · api" />);
+  expect(document.title).toBe("Logs · api · Cove");
+  unmount();
+  expect(document.title).toBe("Cove");
 });

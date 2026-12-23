@@ -1,4 +1,4 @@
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "../components/RelativeTime";
 import { ConfigurationLinks } from "../components/ConfigurationLinks";
 import { ViewSwitcher } from "../components/ViewSwitcher";
 import { Checkbox } from "../components/Checkbox";
@@ -231,7 +231,7 @@ function PreviewItem({
             "Cleanup must succeed before removal"
           ) : (
             <>
-              Expires <time dateTime={preview.expires_at}>{formatAbsolute(preview.expires_at)}</time>
+              Expires <time dateTime={preview.expires_at}><AbsoluteTime value={preview.expires_at} /></time>
             </>
           )}
         </p>

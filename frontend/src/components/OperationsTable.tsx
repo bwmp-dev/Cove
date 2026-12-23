@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMediaQuery } from "./useMediaQuery";
 import { Dialog } from "./ConfirmDialog";
 import { Button } from "./ui";
 import { LogViewer } from "./LogViewer";
 import { OperationResultNotice } from "./OperationResultNotice";
 import { Link } from "@tanstack/react-router";
-import type { Operation } from "../api/types";
+import type { Operation, WorkloadSummary } from "../api/types";
 import { formatDuration, shortId } from "../lib/format";
 import { previousSuccess, actionLabels, durationMs, isActive, workerResult } from "../lib/operations";
 import { listLinkClass, tableHeadClass, tableRowClass } from "../lib/styles";
@@ -14,7 +14,8 @@ import { OperationStateLabel } from "./status";
 
 interface OperationsTableProps {
   operations: Operation[];
-  workloadNames?: Map<string, string>;
+  // When provided, a column names each operation's resource and where it runs.
+  resources?: WorkloadSummary[];
   caption: string;
   history?: Operation[];
 }
@@ -146,10 +147,22 @@ export function OperationHistory({ history }: { history: Operation[] }) {
   );
 }
 
-export function OperationsTable({ operations, workloadNames, caption, history = operations }: OperationsTableProps) {
+function OperationResource({ resource }: { resource: WorkloadSummary | undefined }) {
+  if (!resource) return <span className="text-fg-subtle">Unknown resource</span>;
+  const placement = [resource.project, resource.environment].filter(Boolean).join(" / ");
+  return (
+    <>
+      <p className="text-fg">{resource.name}</p>
+      {placement && <p className="text-xs">{placement}</p>}
+    </>
+  );
+}
+
+export function OperationsTable({ operations, resources, caption, history = operations }: OperationsTableProps) {
   const [selected, setSelected] = useState("");
   const inspecting = operations.find((op) => op.id === selected);
-  const showWorkload = workloadNames !== undefined;
+  const showWorkload = resources !== undefined;
+  const byId = useMemo(() => new Map(resources?.map((resource) => [resource.id, resource])), [resources]);
   return (
     <>
       <div className="overflow-x-auto">
@@ -182,7 +195,7 @@ export function OperationsTable({ operations, workloadNames, caption, history = 
           <tbody>
             {operations.map((operation) => {
               const duration = durationMs(operation);
-              const workloadName = workloadNames?.get(operation.workload_id);
+              const resource = byId.get(operation.workload_id);
               const revision = workerResult(operation)?.revision;
               return (
                 <tr key={operation.id} className={tableRowClass}>
@@ -191,11 +204,11 @@ export function OperationsTable({ operations, workloadNames, caption, history = 
                       {actionLabels[operation.action] ?? operation.action}
                     </Link>
                     <span className="ml-2 font-mono text-xs text-fg-subtle">{shortId(operation.id)}</span>
-                    {showWorkload && <div className="mt-0.5 wrap-anywhere text-xs text-fg-muted md:hidden">{workloadName ?? "Unknown resource"}</div>}
+                    {showWorkload && <div className="mt-0.5 wrap-anywhere text-xs text-fg-muted md:hidden"><OperationResource resource={resource} /></div>}
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="sm:ml-2"
+                      className="max-sm:-ml-2 max-sm:flex sm:ml-2"
                       aria-label={`Inspect ${shortId(operation.id)}`}
                       onClick={() => setSelected(operation.id)}
                     >
@@ -208,8 +221,8 @@ export function OperationsTable({ operations, workloadNames, caption, history = 
                     )}
                   </td>
                   {showWorkload && (
-                    <td className="hidden max-w-56 truncate py-2.5 pr-4 text-[13px] text-fg-muted md:table-cell">
-                      {workloadName ?? <span className="font-mono text-xs text-fg-subtle">{shortId(operation.workload_id)}</span>}
+                    <td className="hidden min-w-44 py-2.5 pr-4 text-[13px] wrap-anywhere text-fg-muted md:table-cell">
+                      <OperationResource resource={resource} />
                     </td>
                   )}
                   <td className="py-2.5 pr-4">

@@ -4,11 +4,10 @@ import { useState } from "react";
 import { ApiError, errorMessage } from "../api/client";
 import { hostMaintenanceQuery, useSetHostSecuritySchedule, type HostPatchStatus } from "../api/hostMaintenance";
 import type { Node } from "../api/types";
-import { formatAbsolute } from "../lib/format";
 import { useOnline } from "../lib/hooks";
 import { nodeStates } from "../lib/nodes";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { StatusLabel } from "./status";
 import { Button, DefinitionList, LoadingRows, Notice, QueryError, Section, Subsection } from "./ui";
 
@@ -36,7 +35,7 @@ function blocker(node: Node, online: boolean) {
 function Timestamp({ value }: { value: string }) {
   return (
     <span>
-      <RelativeTime value={value} /> <span className="text-fg-muted">({formatAbsolute(value)})</span>
+      <RelativeTime value={value} /> <span className="text-fg-muted">(<AbsoluteTime value={value} />)</span>
     </span>
   );
 }

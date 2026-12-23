@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { workloadTrafficQuery, type RouteTrafficSummary, type TrafficEntry, type TrafficRange, type WorkloadTraffic } from "../api/outputs";
-import { formatAbsolute, formatBytes } from "../lib/format";
+import { formatBytes } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { contentKeys, formatMs, statusClass, trafficRanges } from "../lib/outputs";
 import { inputClass, tableHeadClass, tableRowClass } from "../lib/styles";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { Select } from "./Select";
 import { LoadingRows, Notice, QueryError, Section } from "./ui";
 
@@ -73,7 +73,7 @@ function EntryTable({ entries }: { entries: TrafficEntry[] }) {
         {contentKeys(entries, (entry) => `${entry.timestamp}|${entry.domain}|${entry.status}|${entry.client_ip}`).map(({ item: entry, key }) => (
           <tr key={key} className={tableRowClass}>
             <td className="py-2 pl-4 pr-3 text-fg-muted">
-              <time dateTime={entry.timestamp} className="whitespace-nowrap tabular-nums">{formatAbsolute(entry.timestamp)}</time>
+              <time dateTime={entry.timestamp} className="whitespace-nowrap tabular-nums"><AbsoluteTime value={entry.timestamp} /></time>
               <span className="block break-all text-xs sm:hidden">{entry.domain}</span>
               <span className="block font-mono text-xs break-all sm:hidden">{entry.client_ip || "Unknown client"}</span>
             </td>

@@ -5,9 +5,8 @@ import { request } from "../api/client";
 import { FilterSelect, FilterToolbar, NoMatches } from "../components/FilterToolbar";
 import { ClientPagination } from "../components/ListPagination";
 import { Dialog } from "../components/ConfirmDialog";
-import { formatAbsolute } from "../lib/format";
 
-import { RelativeTime } from "../components/RelativeTime";
+import { AbsoluteTime, RelativeTime } from "../components/RelativeTime";
 import { StatusLabel } from "../components/status";
 import { Button, EmptyState, LoadingRows, PageHeader, QueryError, Section } from "../components/ui";
 import type { Tone } from "../lib/nodes";
@@ -146,7 +145,7 @@ function Events() {
             <p className="font-mono text-fg">{selected.action}</p>
             <StatusLabel tone={results[result(selected.status)].tone} label={`${results[result(selected.status)].label} · ${selected.status}`} />
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-y border-line py-4">
-              <dt>When</dt><dd>{formatAbsolute(selected.created_at)}</dd>
+              <dt>When</dt><dd><AbsoluteTime value={selected.created_at} /></dd>
               <dt>Actor</dt><dd>{selected.actor || "Unknown"}</dd>
               <dt>Subject</dt><dd>{selected.subject || "No subject"}</dd>
               {selected.details?.reason && <><dt>Reason</dt><dd className="whitespace-pre-wrap">{selected.details.reason}</dd></>}

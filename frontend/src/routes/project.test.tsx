@@ -17,6 +17,7 @@ vi.mock("@tanstack/react-router", () => ({
   getRouteApi: () => ({ useParams: () => ({ projectId: "p", environmentId: route.environmentId }) }),
   useParams: () => ({ environmentId: route.environmentId }),
   useNavigate: () => () => undefined,
+  useLocation: () => "/projects/p",
 }));
 vi.mock("../api/client", () => ({ request: vi.fn(), errorMessage: (error: unknown) => String(error), isStatus: () => false }));
 vi.mock("../components/SharedVariables", () => ({ SharedVariables: ({ id }: { id: string }) => <section aria-label={`Shared variables ${id}`} /> }));

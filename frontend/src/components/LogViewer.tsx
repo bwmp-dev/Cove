@@ -249,8 +249,8 @@ function LogActions({
         <Button size="sm" variant="ghost" aria-pressed={wrap} onClick={() => onWrap(!wrap)}>
           Wrap
         </Button>
-        {copyText && <CopyButton text={copyText} label="Copy logs" variant="ghost" />}
-        <Button variant="ghost" onClick={onRefresh} disabled={fetching || paused}>
+        {copyText && <CopyButton text={copyText} label="Copy logs" variant="ghost" size="sm" />}
+        <Button size="sm" variant="ghost" onClick={onRefresh} disabled={fetching || paused}>
           <RotateCw aria-hidden className="size-3.5" />
           Refresh
         </Button>

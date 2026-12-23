@@ -1,28 +1,27 @@
 import { groupNotificationEvents } from "../lib/notifications";
 import { LogForwarders } from "../components/LogForwarders";
 import { ThresholdRules } from "../components/ThresholdRules";
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "../components/RelativeTime";
+import { HealthAlertList } from "../components/HealthAlerts";
 import { ViewSwitcher } from "../components/ViewSwitcher";
 import { useState } from "react";
 import { connectionsQuery } from "../api/connections";
 import { Bell } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "@tanstack/react-router";
 import { request } from "../api/client";
+import { healthAlertsQuery } from "../api/queries";
 import { NotificationHistory } from "../components/NotificationHistory";
 import { Connections } from "../components/Connections";
 import { Notice, PageHeader, QueryError, Section, SectionGrid } from "../components/ui";
 
-type HealthAlert = { kind: string; subject: string; message: string; first_seen: string; checked_at: string; active: boolean };
-function useHealthAlerts() {
-  return useQuery({ queryKey: ["health-alerts"], queryFn: () => request<HealthAlert[]>("GET", "/api/notifications/health"), refetchInterval: 30_000 });
-}
-
 function HealthAlerts() {
-  const query = useHealthAlerts();
+  const query = useQuery(healthAlertsQuery);
   return (
     <Section
       title="Health alerts"
       description="Built-in health alerts confirm failures for two minutes and repeat at most daily. Threshold rules use their own confirmation and repeat times. A scheduled backup is overdue after two backup intervals without success. Channels receive alerts and recovery notices when they include health alerts or select specific health events."
+      flush={Boolean(query.data?.length)}
     >
       {query.isPending ? (
         <p>Checking health alerts…</p>
@@ -31,16 +30,7 @@ function HealthAlerts() {
       ) : query.data.length === 0 ? (
         <p className="text-sm text-fg-muted">No reported health alerts. Unavailable telemetry is not proof that a resource is healthy.</p>
       ) : (
-        <ul className="space-y-3">
-          {query.data.map((alert) => (
-            <li key={`${alert.kind}:${alert.subject}`}>
-              <Notice tone="warn" title={alert.active ? "Active alert" : "Confirming failure"}>
-                {alert.message}
-                <p className="mt-1 text-xs">Last checked {formatAbsolute(alert.checked_at)}</p>
-              </Notice>
-            </li>
-          ))}
-        </ul>
+        <HealthAlertList alerts={query.data} />
       )}
     </Section>
   );
@@ -88,8 +78,9 @@ function Routing() {
 }
 
 export function NotificationsPage() {
-  const [view, setView] = useState("Channels");
-  const alerts = useHealthAlerts();
+  const hash = useLocation({ select: (location) => location.hash });
+  const [view, setView] = useState(hash === "health-alerts" ? "Health alerts" : "Channels");
+  const alerts = useQuery(healthAlertsQuery);
   const active = alerts.data?.filter((alert) => alert.active).length ?? 0;
   return (
     <>
@@ -154,7 +145,7 @@ function HealthDeliveryHistory() {
                 {delivery.name} · {delivery.event} · {delivery.state}
               </p>
               <p className="text-xs text-fg-muted">
-                {formatAbsolute(delivery.created_at)} · {delivery.attempts} attempts{delivery.error ? ` · ${delivery.error}` : ""}
+                <AbsoluteTime value={delivery.created_at} /> · {delivery.attempts} attempts{delivery.error ? ` · ${delivery.error}` : ""}
               </p>
             </li>
           ))}

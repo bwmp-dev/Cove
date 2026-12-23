@@ -13,14 +13,26 @@ interface DialogProps {
 
 export function Dialog({ open, title, children, onClose, footer, drawer }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<Element | null>(null);
   const titleId = useId();
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      opener.current = document.activeElement;
+      dialog.showModal();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
+
+  // Closing returns focus natively; a dialog removed while still open has to hand it back itself.
+  useEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog?.open && !dialog.isConnected && document.activeElement === document.body && opener.current instanceof HTMLElement) opener.current.focus();
+    };
+  }, []);
 
   return (
     <dialog

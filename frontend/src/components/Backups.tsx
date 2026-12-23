@@ -1,5 +1,4 @@
 import { ViewSwitcher } from "./ViewSwitcher";
-import { formatAbsolute } from "../lib/format";
 import { Select } from "./Select";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -16,7 +15,7 @@ import { backupScopeLabel, calendarRetention, downloadFileName, matchesPolicy, c
 import { buttonClass, inputClass } from "../lib/styles";
 import { BackupImport } from "./BackupImport";
 import { Dialog } from "./ConfirmDialog";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { Button, Field, Notice, QueryError } from "./ui";
 import { VolumeSnapshotSettings } from "./VolumeSnapshotSettings";
 
@@ -283,10 +282,10 @@ export function Backups({ workloadId, workloadName, busy, rights, support, resto
     </>}>
       <dl className="divide-y divide-line break-all">
         <div className="py-3"><dt>Restore in place</dt><dd className="text-fg">{workloadName}</dd></div>
-        <div className="py-3"><dt>Snapshot</dt><dd className="text-fg">{formatAbsolute(restore.created_at)} <code>{restore.id}</code></dd></div>
+        <div className="py-3"><dt>Snapshot</dt><dd className="text-fg"><AbsoluteTime value={restore.created_at} /> <code>{restore.id}</code></dd></div>
         <div className="py-3"><dt>Repository</dt><dd className="text-fg">{restore.repository}</dd></div>
         <div className="py-3"><dt>Restore verification</dt><dd className="text-fg">
-          {restore.verified_at ? formatAbsolute(restore.verified_at) : "Not verified"}
+          {restore.verified_at ? <AbsoluteTime value={restore.verified_at} /> : "Not verified"}
         </dd></div>
       </dl>
       <Notice tone="warn" title="Current data will be replaced">

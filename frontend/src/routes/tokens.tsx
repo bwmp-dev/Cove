@@ -14,7 +14,7 @@ import { CopyButton } from "../components/CopyButton";
 import { Button, Field, LoadingRows, Notice, PageHeader, Section } from "../components/ui";
 import { useNow, useOnline } from "../lib/hooks";
 import { buttonClass, inputClass, tableHeadClass, tableRowClass } from "../lib/styles";
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "../components/RelativeTime";
 import { can } from "../lib/permissions";
 
 interface Token {
@@ -311,11 +311,11 @@ function TokenTables({ groups, names, expiryLabel, disabled, onReplace, onRevoke
               <p className="text-xs break-words text-fg-muted">
                 {names.get(token.workload_id) ?? token.workload_id}
                 <span className="sm:hidden"> · {permissionLabels[token.permission]}</span>
-                <span className="md:hidden"> · Expires {formatAbsolute(token.expires_at)}</span>
+                <span className="md:hidden"> · Expires <AbsoluteTime value={token.expires_at} /></span>
               </p>
             </td>
             <td className="hidden py-2 pr-4 text-[13px] text-fg-muted sm:table-cell">{permissionLabels[token.permission]}</td>
-            <td className="hidden py-2 pr-4 text-right text-[13px] break-words text-fg-muted tabular-nums md:table-cell">{formatAbsolute(token.expires_at)}</td>
+            <td className="hidden py-2 pr-4 text-right text-[13px] break-words text-fg-muted tabular-nums md:table-cell"><AbsoluteTime value={token.expires_at} /></td>
             <td className="py-2 pr-4 text-right">
               <div className="flex flex-wrap justify-end gap-1">
                 <Button size="sm" aria-label={`Replace ${token.name}`} disabled={disabled} onClick={() => onReplace(token)}>

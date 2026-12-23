@@ -1,6 +1,7 @@
 import type { CertificateChallenge, CertificateChallengeList, CertificateIssuer } from "../api/types";
 import { challengePhase, challengeWorking } from "../lib/certificates";
-import { formatAbsolute, shortId } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
+import { shortId } from "../lib/format";
 import { useOnline } from "../lib/hooks";
 import { StatusLabel } from "./status";
 import { LoadingRows, Notice, QueryError, Section } from "./ui";
@@ -56,11 +57,11 @@ function ChallengeRow({ challenge, scope }: { challenge: CertificateChallenge; s
       <p className="text-xs break-words text-fg-muted">
         {owner(challenge, scope)}
         <span className="text-fg-subtle"> · </span>
-        Since <time dateTime={challenge.created_at}>{formatAbsolute(challenge.created_at)}</time>
+        Since <time dateTime={challenge.created_at}><AbsoluteTime value={challenge.created_at} /></time>
         {challenge.next_check_at && (
           <>
             <span className="text-fg-subtle"> · </span>
-            Next check <time dateTime={challenge.next_check_at}>{formatAbsolute(challenge.next_check_at)}</time>
+            Next check <time dateTime={challenge.next_check_at}><AbsoluteTime value={challenge.next_check_at} /></time>
           </>
         )}
       </p>

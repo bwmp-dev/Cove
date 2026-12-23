@@ -234,6 +234,8 @@ for (const engine of engines) {
       await page.getByRole("link", { name: "New resource", exact: true }).first().click();
       await page.getByRole("radio", { name: /^Managed database/ }).check();
       await page.getByRole("button", { name: "Continue", exact: true }).click();
+      // The wizard focuses the new step's heading a frame later, which would take focus back from the radio.
+      await expect(page.getByRole("heading", { name: "Choose a database engine", exact: true })).toBeFocused();
       // Keyboard: the engine choices are native radios, so arrow keys move the selection.
       await page.getByRole("radio", { name: /^PostgreSQL/ }).focus();
       await page.keyboard.press("Space");

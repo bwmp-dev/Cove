@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { DeployMarker } from "../api/telemetry";
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
 import { niceCeiling, segments, type ChartSeries } from "../lib/telemetry";
 
 const width = 1000;
@@ -163,7 +163,7 @@ export function MetricChart({ title, description, series, start, end, gap, forma
                 {rows.slice(0, tableRows).map(([time, values]) => (
                   <tr key={time}>
                     <td className="px-2 py-1 whitespace-nowrap text-fg-muted">
-                      <time dateTime={new Date(time).toISOString()}>{formatAbsolute(new Date(time).toISOString())}</time>
+                      <time dateTime={new Date(time).toISOString()}><AbsoluteTime value={new Date(time).toISOString()} /></time>
                     </td>
                     {visible.map((line, column) => {
                       const value = values[column];

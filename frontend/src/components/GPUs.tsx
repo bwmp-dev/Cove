@@ -4,7 +4,6 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, errorMessage } from "../api/client";
 import { nodeGPUsQuery, workloadGPUsQuery, type GPUDevice, type GPUInventory } from "../api/gpus";
 import type { Node, Workload } from "../api/types";
-import { formatAbsolute } from "../lib/format";
 import {
   composeServiceNames,
   deviceOptions,
@@ -23,7 +22,7 @@ import { useOnline } from "../lib/hooks";
 import { nodeStates } from "../lib/nodes";
 import { choiceClass, describedBy, inputClass } from "../lib/styles";
 import { Checkbox } from "./Checkbox";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { SaveBar, UnsavedChangesGuard } from "./SaveBar";
 import { StatusLabel } from "./status";
 import { Button, Field, LoadingRows, Notice, Section } from "./ui";
@@ -108,7 +107,7 @@ export function GPUInventoryList({ inventory, collapsed = false }: { inventory: 
   return (
     <div className="space-y-3">
       <p className="text-xs text-fg-muted">
-        Inspected <RelativeTime value={inventory.checked_at} /> <span>({formatAbsolute(inventory.checked_at)})</span>
+        Inspected <RelativeTime value={inventory.checked_at} /> <span>(<AbsoluteTime value={inventory.checked_at} />)</span>
       </p>
       {inventory.devices.length === 0 ? (
         <p className="text-[13px] text-fg-muted">No GPUs were observed. {emptyMeaning}</p>

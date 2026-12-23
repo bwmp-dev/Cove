@@ -9,13 +9,15 @@ import { ProjectsPage } from "./projects";
 import { WorkloadsPage } from "./workloads";
 
 vi.mock("../api/client", async (original) => ({ ...(await original<typeof import("../api/client")>()), request: vi.fn() }));
-vi.mock("../lib/session", () => ({ useSession: () => ({ permissions: [], teams: [] }) }));
+const session = vi.hoisted(() => ({ value: { permissions: [], teams: [], is_admin: false } }));
+vi.mock("../lib/session", () => ({ useSession: () => session.value }));
 afterEach(() => {
   vi.clearAllMocks();
+  session.value = { permissions: [], teams: [], is_admin: false };
   vi.unstubAllGlobals();
 });
 
-async function renderDashboard(path = "/dashboard") {
+async function renderDashboard(path = "/dashboard", states = ["failed", "interrupted", "failed", "succeeded"]) {
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal(
     "ResizeObserver",
@@ -25,7 +27,7 @@ async function renderDashboard(path = "/dashboard") {
     },
   );
   const projects = ["Finance", "Docs"].map((id) => ({ id, name: id, permissions: [], environments: [] }));
-  const resources = ["failed", "interrupted", "failed", "succeeded"].map((state, i) => ({
+  const resources = states.map((state, i) => ({
     id: String(i),
     name: ["billing", "wiki", "preview", "store"][i],
     kind: "service",
@@ -49,6 +51,10 @@ async function renderDashboard(path = "/dashboard") {
     if (path === "/api/operations") return Promise.resolve([]);
     if (path === "/api/workloads/0/configuration-diff") return Promise.resolve({ has_baseline: true, operation_id: "op1", revision: "", fields: [], diffs: [] });
     if (path === "/api/nodes") return Promise.resolve([]);
+    if (path === "/api/notifications/health") return Promise.resolve([
+      { kind: "resource_unhealthy", subject: "3", message: "Resource stopped unexpectedly or unhealthy: store", first_seen: "2026-12-12T12:00:00Z", checked_at: "2026-12-12T12:05:00Z", active: true },
+      { kind: "backup_overdue", subject: "0", message: "Scheduled backup overdue for billing", first_seen: "2026-12-12T12:00:00Z", checked_at: "2026-12-12T12:05:00Z", active: false },
+    ]);
     throw new Error(`Unexpected request ${method} ${path}`);
   });
   const root = createRootRoute({ component: Outlet });
@@ -65,12 +71,12 @@ async function renderDashboard(path = "/dashboard") {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  if (path === "/dashboard") await screen.findByText("billing");
+  if (path === "/dashboard") await screen.findByText("Resources needing attention");
 }
 
 it("filters across projects and carries the selection into All resources until reset", async () => {
   await renderDashboard();
-  expect(screen.getByText("wiki")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "wiki" })).toBeInTheDocument();
   expect(screen.queryByText("store")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
   expect(screen.getByText("store")).toBeInTheDocument();
@@ -78,7 +84,7 @@ it("filters across projects and carries the selection into All resources until r
   expect(screen.queryByText("billing")).toBeNull();
   fireEvent.click(screen.getByText("Open in All resources"));
   expect(await screen.findByText("Status: Interrupted")).toBeInTheDocument();
-  expect(screen.getByText("wiki")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "wiki" })).toBeInTheDocument();
   expect(screen.queryByText("billing")).toBeNull();
   fireEvent.click(screen.getByText("Reset filters"));
   expect(await screen.findByText("store")).toBeInTheDocument();
@@ -89,7 +95,7 @@ it("offers redeploy only on an operable non-preview resource and asks for confir
     this.open = true;
   };
   await renderDashboard();
-  fireEvent.click(screen.getByRole("button", { name: "Redeploy" }));
+  fireEvent.click(screen.getByRole("button", { name: "Redeploy billing" }));
   const dialog = screen.getByRole("dialog", { name: "Redeploy billing?" });
   await waitFor(() => expect(within(dialog).getByRole("button", { name: "Redeploy" })).toBeEnabled());
   expect(request).toHaveBeenCalledWith("GET", "/api/workloads/0/configuration-diff", undefined, expect.anything());
@@ -108,4 +114,19 @@ it("filters pinned projects and shows matching resources with their project", as
   expect(screen.getByRole("link", {name:"Project / billing"})).toHaveAttribute("href", "/resources/0");
   fireEvent.click(screen.getByRole("button", { name: "Pin Finance" }));
   expect(await screen.findByText("No matching projects")).toBeInTheDocument();
+});
+
+it("shows active health alerts even when no operation failed", async () => {
+  session.value = { permissions: [], teams: [], is_admin: true };
+  await renderDashboard("/dashboard", ["succeeded", "succeeded", "succeeded", "succeeded"]);
+  const alerts = await screen.findByRole("region", { name: "Health alerts" });
+  expect(within(alerts).getByRole("link", { name: "Resource stopped unexpectedly or unhealthy: store" })).toBeInTheDocument();
+  expect(within(alerts).queryByText(/backup overdue/)).toBeNull();
+  expect(screen.queryByText("No matching issues")).toBeNull();
+  expect(screen.getByText("No failed or interrupted operations")).toBeInTheDocument();
+});
+
+it("does not request health alerts for people who cannot manage notifications", async () => {
+  await renderDashboard();
+  expect(request).not.toHaveBeenCalledWith("GET", "/api/notifications/health", undefined, expect.anything());
 });

@@ -341,8 +341,10 @@ test("project, environment and resource lifecycle through the real worker", asyn
   await limits.getByLabel("Compose service", { exact: true }).fill("app");
   await limits.getByLabel("CPU cores", { exact: true }).fill("0.5");
   await limits.getByLabel("Memory (MiB)", { exact: true }).fill("64");
+  // The button is also disabled while the save is pending, so wait for the response before reloading.
+  const limitsSaved = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/workloads/${new URL(resourceURL).pathname.split("/")[2]}` && response.request().method() === "PUT");
   await limits.getByRole("button", { name: "Save changes", exact: true }).click();
-  await expect(limits.getByRole("button", { name: "Save changes", exact: true })).toBeDisabled();
+  expect((await limitsSaved).ok()).toBe(true);
   await page.reload();
   await expect(limits.getByLabel("CPU cores", { exact: true })).toHaveValue("0.5");
   await capture(page, testInfo, "resource-limits");

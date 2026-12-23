@@ -2,6 +2,7 @@ import { ResourceDefaultsSection } from "../components/ResourceDefaults";
 import { TeamTimezone } from "../components/TimezoneSettings";
 import { ViewSwitcher } from "../components/ViewSwitcher";
 import { Users } from "lucide-react";
+import { FilterSelect, FilterToolbar, NoMatches } from "../components/FilterToolbar";
 import { Checkbox } from "../components/Checkbox";
 import { Select } from "../components/Select";
 import { SharedVariables } from "../components/SharedVariables";
@@ -36,6 +37,7 @@ import { ExpiryTime, RelativeTime } from "../components/RelativeTime";
 import { NodeStateLabel } from "../components/status";
 import { CustomRoles, TeamSecondFactor } from "../components/TeamSecurity";
 import { Button, EmptyState, Field, LoadingRows, Notice, PageHeader, QueryError, Section, SettingRows } from "../components/ui";
+import { countLabel } from "../lib/hierarchy";
 import { isManaged, provenanceLabel } from "../lib/directory";
 import { currentTeam, memberManagement, teamRoleDescriptions, teamRoleLabels, type MemberManagement } from "../lib/permissions";
 import { useOnline, useReviewed } from "../lib/hooks";
@@ -121,19 +123,29 @@ export function Members({ team, projects, customRoles, management }: { team: Tea
     (!source || isManaged(member.managed_by) === (source === "managed")) &&
     [member.name, member.email, member.role].some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))
   );
+  const filtering = Boolean(search.trim() || source);
+  const reset = () => {
+    setSearch("");
+    setSource("");
+  };
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
-        <div className="min-w-0 flex-1 basis-56">
-          <input type="search" aria-label="Search members" placeholder="Filter by name, email or role" className={inputClass} value={search} onChange={event => setSearch(event.target.value)} />
-        </div>
-        <Select aria-label="Membership source" className={inputClass} value={source} onChange={event => setSource(event.target.value)}>
+      <FilterToolbar
+        label="Filter members"
+        search={search}
+        onSearch={setSearch}
+        searchPlaceholder="Search name, email or role"
+        active={filtering}
+        onReset={reset}
+        summary={filtering ? `${filtered.length} of ${countLabel(members.data.length, "member")}` : countLabel(members.data.length, "member")}
+      >
+        <FilterSelect id="member-source" label="Membership source" value={source} onChange={setSource}>
           <option value="">All sources</option>
           <option value="managed">Directory-managed</option>
           <option value="manual">Manual memberships</option>
-        </Select>
-      </div>
-      {!filtered.length && <p className="p-3 text-[13px] text-fg-muted">No matching members.</p>}
+        </FilterSelect>
+      </FilterToolbar>
+      {!filtered.length && <NoMatches what="members" onReset={reset} />}
       {promote.isError && (
         <div className="p-3">
           <Notice tone="error" title="Could not make the member a local owner">

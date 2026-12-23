@@ -1,4 +1,4 @@
-import type { Operation, OperationAction, OperationState, WorkerOperation } from "../api/types";
+import type { Container, Operation, OperationAction, OperationState, WorkerOperation, Workload } from "../api/types";
 import type { Tone } from "./nodes";
 
 // Lifecycle tones shared by operations, resources, nodes and connections: ok is healthy or done, info is
@@ -31,6 +31,15 @@ export function isSuspensionAction(action: OperationAction) {
 // The newest operation that changed or acted on the resource, ignoring housekeeping.
 export function latestDeploymentOperation(operations: Operation[], workloadId: string) {
   return operations.find((operation) => operation.workload_id === workloadId && !isHousekeeping(operation));
+}
+
+// What to say when no deployment is in the loaded history. Pruned history and adopted resources both leave a
+// running resource without one, so only suggest a first deployment when the containers confirm there is none.
+export function noOutputMessage(workload: Pick<Workload, "kind" | "deployed" | "manually_stopped">, containers: Container[] | undefined) {
+  if (workload.kind === "job") return "This job has not run recently. Deploy runs it once.";
+  if (containers?.some((container) => container.state === "running")) return "The resource is running, but its last deployment is no longer in the recent operation history.";
+  if (containers?.length === 0 && !workload.deployed && !workload.manually_stopped) return "Not deployed yet. Deploy to start the resource on its node.";
+  return "No deployment in the recent operation history.";
 }
 
 // The list endpoint returns operations newest first.

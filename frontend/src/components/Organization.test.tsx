@@ -60,23 +60,43 @@ it("skips and reopens the setup checklist and explains who can enroll a worker",
   expect(request).toHaveBeenCalledWith("PUT", "/api/onboarding", { dismissed: false });
 });
 
+it("takes no space once setup is complete", async () => {
+  vi.mocked(request).mockResolvedValue({ dismissed: false, complete: true, can_enroll_node: true, steps });
+  const { container } = renderWithClient(<SetupChecklist />);
+  await waitFor(() => expect(request).toHaveBeenCalled());
+  await act(() => Promise.resolve());
+  expect(container).toBeEmptyDOMElement();
+});
+
 it("shows activity from the API and its empty state", async () => {
   vi.mocked(request).mockResolvedValueOnce({
     items: [
       { kind: "operation", id: "o1", action: "deploy", state: "succeeded", name: "web", path: "/operations/o1", created_at: "2026-11-22T10:00:00Z" },
       { kind: "configuration", id: "9", action: "PUT /api/workloads/{id}", state: "failed", name: "api", path: "/resources/w2", created_at: "2026-11-22T09:00:00Z" },
+      { kind: "configuration", id: "8", action: "PUT /api/workloads/{id}/deployment-safety", state: "succeeded", name: "docs", path: "/resources/w3", created_at: "2026-11-22T08:00:00Z" },
     ],
   });
   const { unmount } = renderWithClient(<ActivityFeed />);
   const list = await screen.findByRole("list", { name: "Activity" });
-  expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
   expect(within(list).getByText("Deploy")).toBeInTheDocument();
   expect(within(list).getByText("Configuration change")).toBeInTheDocument();
+  expect(within(list).getByText("Configuration change · deployment safety")).toBeInTheDocument();
   unmount();
 
   vi.mocked(request).mockResolvedValueOnce({ items: [] });
   renderWithClient(<ActivityFeed />);
   expect(await screen.findByText("No activity yet")).toBeInTheDocument();
+});
+
+it("starts with the latest activity and shows the rest on request", async () => {
+  const items = Array.from({ length: 12 }, (_, index) => ({ kind: "operation", id: `o${index}`, action: "deploy", state: "succeeded", name: `web-${index}`, path: "/operations/o1", created_at: "2026-11-22T10:00:00Z" }));
+  vi.mocked(request).mockResolvedValueOnce({ items });
+  renderWithClient(<ActivityFeed />);
+  const list = await screen.findByRole("list", { name: "Activity" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(10);
+  fireEvent.click(screen.getByRole("button", { name: "Show all 12" }));
+  expect(within(list).getAllByRole("listitem")).toHaveLength(12);
 });
 
 it("pages through loaded rows and returns to the first page when filters change", () => {

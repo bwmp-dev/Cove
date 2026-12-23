@@ -30,7 +30,7 @@ import {
   validateDrafts,
   type RuleDraft,
 } from "../lib/firewall";
-import { formatAbsolute } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
 import { useNow, useOnline } from "../lib/hooks";
 import { describedBy, inputClass } from "../lib/styles";
 import { ConfirmDialog, Dialog } from "./ConfirmDialog";
@@ -123,7 +123,7 @@ function PendingChange({ deadline, remove, disabled, onRevert }: { deadline: str
         {remove
           ? "The host stopped Cove's firewall management, but the panel has not confirmed it. Cove's independent timer on the host restores the previous policy"
           : "The host applied a change that the panel has not confirmed. Cove's independent timer on the host reverts it"}{" "}
-        by {formatAbsolute(deadline)} unless it is confirmed. This page does not count down; inspect again to see the current state.
+        by <AbsoluteTime value={deadline} /> unless it is confirmed. This page does not count down; inspect again to see the current state.
       </p>
       {passed && <p className="mt-1">That deadline has passed. Inspect again to check that the host reverted the change.</p>}
       <p className="mt-1">Editing is unavailable until the change is confirmed or reverted.</p>

@@ -4,7 +4,8 @@ import { errorMessage } from "../api/client";
 import { useRenewEnrollment, useVerifyNode } from "../api/mutations";
 import { nodesQuery } from "../api/queries";
 import type { Enrollment, NodeState } from "../api/types";
-import { formatAbsolute, formatCountdown } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
+import { formatCountdown } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { nodeAddress } from "../lib/nodes";
 import { CopyButton } from "./CopyButton";
@@ -62,7 +63,7 @@ export function EnrollmentPanel({ enrollment: initial, nodeId, initialState, onC
             <CopyButton text={enrollment.setup_command} label="Copy command" variant="primary" />
             <p className="text-xs text-fg-muted">
               Expires in <span className="font-mono text-fg tabular-nums">{formatCountdown(remaining)}</span>
-              <span className="text-fg-subtle"> at {formatAbsolute(enrollment.expires_at)}</span>
+              <span className="text-fg-subtle"> at <AbsoluteTime value={enrollment.expires_at} /></span>
             </p>
           </div>
         </div>

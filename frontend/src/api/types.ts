@@ -145,6 +145,17 @@ export interface AuthConfig {
   email_enabled: boolean;
 }
 
+export interface HealthAlert {
+  kind: string;
+  // A resource or node id, depending on the kind.
+  subject: string;
+  message: string;
+  first_seen: string;
+  checked_at: string;
+  // False while the failure is still being confirmed.
+  active: boolean;
+}
+
 export interface WorkloadSummary {
   deployed?: boolean;
   manually_stopped?: boolean;

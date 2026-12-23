@@ -77,7 +77,7 @@ export function ActionMenu({ label, actions }: { label: string; actions: MenuAct
         aria-controls={open ? id : undefined}
         onClick={() => (open ? close(false) : show(0))}
         onKeyDown={onButtonKey}
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-line-strong bg-raised text-fg-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
+        className="inline-flex size-8 pointer-coarse:size-10 shrink-0 items-center justify-center rounded-md border border-line-strong bg-raised text-fg-muted hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
       >
         <Settings aria-hidden className="size-4" />
       </button>
@@ -108,9 +108,9 @@ export function ActionMenu({ label, actions }: { label: string; actions: MenuAct
                 close(true);
                 action.onSelect();
               }}
-              className={`block min-h-9 w-full rounded-md px-2.5 py-2 text-left text-[13px] focus:bg-hover focus:outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-info aria-disabled:cursor-not-allowed ${
-                action.danger ? "text-bad" : "text-fg"
-              } ${action.disabledReason ? "opacity-60" : "hover:bg-hover"}`}
+              className={`block min-h-9 pointer-coarse:min-h-11 w-full rounded-md px-2.5 py-2 text-left text-[13px] focus:bg-hover focus:outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-info aria-disabled:cursor-not-allowed ${
+                action.disabledReason ? "text-fg-subtle" : `hover:bg-hover ${action.danger ? "text-bad" : "text-fg"}`
+              }`}
             >
               {action.label}
               {action.disabledReason && <span className="mt-0.5 block text-xs text-fg-muted">{action.disabledReason}</span>}

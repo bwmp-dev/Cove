@@ -3,12 +3,11 @@ import { useId, useState, type FormEvent } from "react";
 import { cleanupLimits, cleanupPolicyQuery, usePreviewCleanup, useRunCleanup, useSaveCleanupPolicy, type CleanupItemKind, type CleanupPlan, type CleanupPolicy, type CleanupState } from "../api/cleanup";
 import { errorMessage, isStatus } from "../api/client";
 import type { Node } from "../api/types";
-import { formatAbsolute } from "../lib/format";
 import { useOnline } from "../lib/hooks";
 import { inputClass, tableHeadClass, tableRowClass } from "../lib/styles";
 import { formatBinaryBytes } from "../lib/telemetry";
 import { Dialog } from "./ConfirmDialog";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { SaveBar, UnsavedChangesGuard } from "./SaveBar";
 import { Button, DefinitionList, Field, LoadingRows, Notice, QueryError, Section, SettingRows, Subsection, SwitchField } from "./ui";
 
@@ -241,7 +240,7 @@ function RunDialog({ node, plan, open, pending, onCancel, onConfirm }: { node: N
         }}
       >
         <p>
-          Cove removes the {text} in the preview from {formatAbsolute(plan.sampled_at)}. {estimate(plan)}. Docker checks each item again and the run stops if the preview no longer matches.
+          Cove removes the {text} in the preview from <AbsoluteTime value={plan.sampled_at} />. {estimate(plan)}. Docker checks each item again and the run stops if the preview no longer matches.
         </p>
         {volumes && (
           <Notice tone="warn" title={`${count(counts.volume, "volume")} will be deleted with their data`}>
@@ -325,7 +324,7 @@ function CleanupRun({ node, policyDirty, plan, setPlan }: { node: Node; policyDi
         {plan && summary && !preview.isPending && (
           <div className="space-y-3">
             <p className="text-xs text-fg-muted">
-              Preview from <time dateTime={plan.sampled_at}>{formatAbsolute(plan.sampled_at)}</time>. Eligibility is checked again when the run starts.
+              Preview from <time dateTime={plan.sampled_at}><AbsoluteTime value={plan.sampled_at} /></time>. Eligibility is checked again when the run starts.
             </p>
             {plan.items.length === 0 ? (
               <p className="text-[13px] text-fg-muted">Nothing is eligible for cleanup under the saved policy.</p>

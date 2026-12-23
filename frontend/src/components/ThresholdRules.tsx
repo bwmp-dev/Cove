@@ -14,6 +14,7 @@ import { providerLabel } from "../lib/notifications";
 import { choiceClass, describedBy, inputClass } from "../lib/styles";
 import { confirmationChoices, defaultThresholdMetric, formatDuration, isThresholdError, maxRuleChannels, metricScope, mountScopes, repeatChoices, thresholdCondition, thresholdDeliveryProblem, thresholdMetric, thresholdMetrics, thresholdRuleFromForm, thresholdUnits, type MountScope, type ThresholdFieldName, type ThresholdFormError, type ThresholdScope } from "../lib/threshold-rules";
 import { formatAbsolute } from "../lib/format";
+import { useDisplayTimeZone } from "../lib/timezone";
 import { isTransportRoute } from "../lib/route-transports";
 import { Checkbox } from "./Checkbox";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -116,6 +117,7 @@ function MountScopeField({ node, value, onChange, fieldID }: { node: Node | unde
 }
 
 function MountPathField({ nodeID, value, onChange, error, fieldID }: { nodeID: string; value: string; onChange: (value: string) => void; error?: string; fieldID: string }) {
+  const timeZone = useDisplayTimeZone();
   const mounts = useQuery({ ...notificationMountsQuery(nodeID), enabled: nodeID !== "" });
   if (mounts.isError) {
     return (
@@ -132,7 +134,7 @@ function MountPathField({ nodeID, value, onChange, error, fieldID }: { nodeID: s
   let hint = "Mount points the worker reported in its last sample.";
   if (mounts.isPending) hint = "Loading the node's mounts…";
   else if (choices.length === 0) hint = "The worker reported no measurable mounts.";
-  else if (mounts.data) hint = `Mount points the worker reported at ${formatAbsolute(mounts.data.sampled_at)}.${mounts.data.limited ? " The list was clipped at the worker's limit, so some mounts are missing." : ""}`;
+  else if (mounts.data) hint = `Mount points the worker reported at ${formatAbsolute(mounts.data.sampled_at, timeZone)}.${mounts.data.limited ? " The list was clipped at the worker's limit, so some mounts are missing." : ""}`;
   return (
     <Field id={fieldID} label="Mount" hint={hint} error={error}>
       <Select id={fieldID} name="mount_path" value={value} onChange={(event) => onChange(event.target.value)} disabled={choices.length === 0} required aria-invalid={error ? true : undefined} aria-describedby={describedBy(fieldID, error, true)}>

@@ -14,7 +14,7 @@ import type { JobOverlapPolicy, JobSchedule as Schedule, JobScheduleInput, Node,
 import { useCapacityGate } from "../components/CapacityCheck";
 import { DeployDialog } from "../components/DeployReview";
 import { JobOutcome } from "../components/JobOutcome";
-import { RelativeTime } from "../components/RelativeTime";
+import { AbsoluteTime, RelativeTime } from "../components/RelativeTime";
 import { Select } from "../components/Select";
 import { OperationStateLabel } from "../components/status";
 import { Button, Field, LoadingRows, Notice, QueryError, Section } from "../components/ui";
@@ -52,7 +52,7 @@ function NextRun({ schedule }: { schedule: Schedule }) {
 function PendingRun({ since }: { since: string }) {
   return (
     <Notice title="A scheduled run is waiting">
-      Waiting since <time dateTime={since}>{formatAbsolute(since)}</time> (<RelativeTime value={since} />) for the current operation to finish. Only one run waits; missed ticks are not replayed.
+      Waiting since <time dateTime={since}><AbsoluteTime value={since} /></time> (<RelativeTime value={since} />) for the current operation to finish. Only one run waits; missed ticks are not replayed.
     </Notice>
   );
 }

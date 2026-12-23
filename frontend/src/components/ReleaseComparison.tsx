@@ -5,6 +5,7 @@ import { useState } from "react";
 import { errorMessage, isStatus, request } from "../api/client";
 import { workloadOperationsQuery } from "../api/queries";
 import { formatAbsolute, shortId } from "../lib/format";
+import { useDisplayTimeZone } from "../lib/timezone";
 import { activeOperation } from "../lib/operations";
 import { tableHeadClass, tableRowClass } from "../lib/styles";
 import { Select } from "./Select";
@@ -20,9 +21,9 @@ function comparable(release: RetainedRelease) {
   return !release.state || release.state === "succeeded";
 }
 
-function releaseLabel(release: RetainedRelease) {
+function releaseLabel(release: RetainedRelease, timeZone: string | undefined) {
   const name = release.revision ? `commit ${release.revision.slice(0, 7)}` : `release ${shortId(release.id)}`;
-  return `${formatAbsolute(release.created_at)} · ${name}`;
+  return `${formatAbsolute(release.created_at, timeZone)} · ${name}`;
 }
 
 interface ImageChange { service: string; from: string; to: string; changed: boolean }
@@ -184,6 +185,7 @@ function noComparisonMessage(comparableCount: number, retainedCount: number) {
 }
 
 function CompareForm({ workloadId, list, busy }: { workloadId: string; list: RetainedRelease[]; busy: boolean }) {
+  const timeZone = useDisplayTimeZone();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [compared, setCompared] = useState<{ from: string; to: string } | null>(null);
@@ -195,7 +197,7 @@ function CompareForm({ workloadId, list, busy }: { workloadId: string; list: Ret
     staleTime: 60_000,
   });
   const unreported = list.some((release) => !release.state);
-  const options = (other: string) => list.map((release) => <option key={release.id} value={release.id} disabled={release.id === other}>{releaseLabel(release)}</option>);
+  const options = (other: string) => list.map((release) => <option key={release.id} value={release.id} disabled={release.id === other}>{releaseLabel(release, timeZone)}</option>);
   const ready = from !== to && list.some(item => item.id === from) && list.some(item => item.id === to);
   function selectPair(older: string, newer: string) {
     setFrom(older);
@@ -243,6 +245,7 @@ function CompareForm({ workloadId, list, busy }: { workloadId: string; list: Ret
 }
 
 export function ReleaseComparison({ workloadId }: { workloadId: string }) {
+  const timeZone = useDisplayTimeZone();
   const releases = useQuery({ queryKey: ["releases", workloadId], queryFn: ({ signal }) => request<{ releases: RetainedRelease[] | null }>("GET", `/api/workloads/${encodeURIComponent(workloadId)}/releases`, undefined, signal) });
   const operations = useQuery(workloadOperationsQuery(workloadId));
   const busy = operations.data ? Boolean(activeOperation(operations.data, workloadId)) : false;
@@ -258,7 +261,7 @@ export function ReleaseComparison({ workloadId }: { workloadId: string }) {
           {retained.toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).map(item => (
             <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <div className="min-w-0">
-                <p className="break-all">{releaseLabel(item)}</p>
+                <p className="break-all">{releaseLabel(item, timeZone)}</p>
                 <code className="break-all text-xs text-fg-muted">{item.id}</code>
               </div>
               <StatusLabel label={item.state || "Outcome not reported"} tone={item.state === "succeeded" ? "ok" : item.state === "failed" ? "bad" : "neutral"} />

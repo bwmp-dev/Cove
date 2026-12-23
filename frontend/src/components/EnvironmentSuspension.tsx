@@ -97,6 +97,11 @@ function SuspensionActions({ state, disabled, retrying, onRetry, onConfirm }: { 
   );
 }
 
+// Nothing is paused, pausing or blocked, so every row would only repeat "Not paused".
+function isQuiet(state: SuspensionState) {
+  return state.phase === "active" && !state.paused && state.resources.length > 0 && state.resources.every((resource) => resource.phase === "active" && resource.supported && !resource.error);
+}
+
 function SuspensionDetails({
   environment,
   state,
@@ -117,9 +122,10 @@ function SuspensionDetails({
   nodeName: (id: string) => string;
 }) {
   const phase = environmentPhases[state.phase];
+  const quiet = isQuiet(state);
   return (
     <>
-      <div className="space-y-3 border-b border-line px-4 py-3">
+      <div className={`space-y-3 px-4 py-3 ${quiet ? "" : "border-b border-line"}`}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1" aria-live="polite">
           <StatusLabel tone={phase.tone} label={phase.label} pulse={isSettling(state.phase)} />
           {(isSettling(state.phase) || state.phase === "error") && <span className="text-xs text-fg-muted">Requested: {state.paused ? "pause" : "resume"}</span>}
@@ -150,7 +156,7 @@ function SuspensionDetails({
       </div>
       {state.resources.length === 0 ? (
         <p className="px-4 py-3 text-[13px] text-fg-muted">No resources in {environment.name}. Pausing it has nothing to stop.</p>
-      ) : (
+      ) : quiet ? null : (
         <ul aria-label={`Pause state of resources in ${environment.name}`} className="divide-y divide-line">
           {state.resources.map((resource) => (
             <ResourceRow key={resource.id} resource={resource} paused={state.paused} nodeName={nodeName(resource.node_id)} />
@@ -213,7 +219,7 @@ export function EnvironmentSuspensionSection({ environment, preview = false }: {
   }
 
   return (
-    <Section title="Pause and resume" description="Pausing stops this environment's resources on their workers. Resuming starts the services that were running before." actions={actions} flush>
+    <Section title="Pause and resume" actions={actions} flush>
       {body}
       <ConfirmDialog open={confirm === "pause"} title={`Pause ${environment.name}?`} confirmLabel="Pause environment" danger pending={change.isPending} onCancel={() => setConfirm(null)} onConfirm={() => send(true)}>
         <ul className="list-disc space-y-1.5 pl-4">

@@ -18,7 +18,8 @@ import { OperationResultNotice } from "../components/OperationResultNotice";
 import { OperationStateLabel } from "../components/status";
 import { Breadcrumbs, Button, DefinitionList, EmptyState, Field, LoadingRows, Notice, PageHeader, QueryError, Section } from "../components/ui";
 import { shortId } from "../lib/format";
-import { formatAbsolute, formatDuration } from "../lib/format";
+import { AbsoluteTime } from "../components/RelativeTime";
+import { formatDuration } from "../lib/format";
 import { actionLabels, durationMs, isActive, isSuspensionAction, overrideEligible, reasonError, workerResult } from "../lib/operations";
 import { can } from "../lib/permissions";
 import { findPlacement } from "../lib/hierarchy";
@@ -258,7 +259,7 @@ const stateDescriptions = {
   interrupted: "The worker stopped before the operation finished, for example after a restart. Review the logs and run the action again if needed.",
 } as const;
 
-function Execution({ operation }: { operation: Operation }) {
+function Execution({ operation, database }: { operation: Operation; database: boolean }) {
   const worker = workerResult(operation);
   const failed = operation.state === "failed" || operation.state === "interrupted";
   const history = useQuery({ ...workloadOperationsQuery(operation.workload_id), enabled: failed });
@@ -269,20 +270,20 @@ function Execution({ operation }: { operation: Operation }) {
         <li className="flex flex-wrap justify-between gap-2 py-2">
           Queued{" "}
           <time className="text-fg-muted" dateTime={operation.created_at}>
-            {formatAbsolute(operation.created_at)}
+            <AbsoluteTime value={operation.created_at} />
           </time>
         </li>
         {worker && (
           <li className="flex flex-wrap justify-between gap-2 py-2">
             Worker started{" "}
             <time className="text-fg-muted" dateTime={worker.created_at}>
-              {formatAbsolute(worker.created_at)}
+              <AbsoluteTime value={worker.created_at} />
             </time>
           </li>
         )}
         <li className="flex flex-wrap justify-between gap-2 py-2">
           <OperationStateLabel state={operation.state} />
-          {worker?.finished_at && <time dateTime={worker.finished_at}>{formatAbsolute(worker.finished_at)}</time>}
+          {worker?.finished_at && <time dateTime={worker.finished_at}><AbsoluteTime value={worker.finished_at} /></time>}
         </li>
       </ol>
       <LogViewer key={operation.id} operationId={operation.id} active={isActive(operation.state)} />
@@ -293,6 +294,12 @@ function Execution({ operation }: { operation: Operation }) {
           </Link>
           <Link className={buttonClass()} to="/resources/$resourceId/troubleshooting" params={{ resourceId: operation.workload_id }}>
             Troubleshooting
+          </Link>
+          <Link className={buttonClass()} to="/resources/$resourceId/environment" params={{ resourceId: operation.workload_id }}>
+            Environment variables
+          </Link>
+          <Link className={buttonClass()} to="/resources/$resourceId/source" params={{ resourceId: operation.workload_id }}>
+            {database ? "Configuration" : "Source"}
           </Link>
           {earlier && (
             <Link className={linkClass} to="/operations/$operationId" params={{ operationId: earlier.id }}>
@@ -435,7 +442,7 @@ export function OperationPage() {
         <div className="px-4 pt-4 sm:px-6">
           <Notice tone="warn" title="Emergency override recorded">
             <p>
-              Deployment windows, freezes and approval were skipped for this operation on {formatAbsolute(operation.emergency_override_at)}
+              Deployment windows, freezes and approval were skipped for this operation on <AbsoluteTime value={operation.emergency_override_at} />
               {operation.emergency_override_by ? (
                 <>
                   {" "}
@@ -480,8 +487,11 @@ export function OperationPage() {
         </div>
       )}
 
+      <div className="space-y-2 px-4 pt-4 empty:hidden sm:px-6">
+        <OperationResultNotice operation={operation} />
+      </div>
       <div className="grid min-w-0 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-      <Execution operation={operation} />
+      <Execution operation={operation} database={workload?.kind === "database"} />
       <Section title="Summary">
         <div className="space-y-4">
           {workload?.kind === "service" && can(workload.permissions, "operate") && operation.state === "succeeded" && (operation.action === "deploy" || operation.action === "rollback") && <RollbackRelease workload={workload} release={operation.id} />}
@@ -490,7 +500,6 @@ export function OperationPage() {
           {workload?.kind === "database" && (operation.state === "failed" || operation.state === "interrupted") && operation.reason?.startsWith("Database maintenance:") && <Notice tone="warn" title="Retry this maintenance" action={<Link to="/resources/$resourceId/database" params={{ resourceId: workload.id }} className={buttonClass("secondary")}>Open maintenance</Link>}>The change is retained. Retry the same task after fixing the reported problem; do not start a different change to recover.</Notice>}
           {active && operation.cancel_requested && <Notice tone="warn" title="Waiting for the worker">The request is saved and will be delivered when the worker is reachable.</Notice>}
           <p className="text-[13px] text-fg-muted">{stateDescriptions[operation.state]}</p>
-          <OperationResultNotice operation={operation} />
           <DefinitionList
             items={[
               {
@@ -518,8 +527,8 @@ export function OperationPage() {
               ...buildNodeRows(operation, nodes.data),
               { term: "Action", value: actionLabels[operation.action] ?? operation.action },
               ...(operation.reason ? [{ term: "Reason", value: <span className="whitespace-pre-wrap break-words">{operation.reason}</span> }] : []),
-              { term: "Queued", value: formatAbsolute(operation.created_at) },
-              ...(worker?.finished_at ? [{ term: "Finished", value: formatAbsolute(worker.finished_at) }] : []),
+              { term: "Queued", value: <AbsoluteTime value={operation.created_at} /> },
+              ...(worker?.finished_at ? [{ term: "Finished", value: <AbsoluteTime value={worker.finished_at} /> }] : []),
               ...(duration !== null ? [{ term: "Duration", value: formatDuration(duration) }] : []),
               ...(worker?.job ? [{ term: "Job result", value: <JobOutcome job={worker.job} /> }] : []),
               ...(worker?.rollout

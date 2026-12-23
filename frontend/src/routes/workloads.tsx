@@ -4,9 +4,10 @@ import { Plus, Boxes, Tags } from "lucide-react";
 import { useState } from "react";
 import { projectsQuery } from "../api/projects";
 import { inventoryQuery, nodesQuery } from "../api/queries";
-import type { OperationState } from "../api/types";
+import type { OperationState, WorkloadSummary } from "../api/types";
 import { FilterSelect, FilterToolbar, NoMatches } from "../components/FilterToolbar";
 import { ResourceTable } from "../components/ResourceTable";
+import { StatusDot } from "../components/status";
 import { Button, EmptyState, LoadingRows, PageHeader, QueryError, Section } from "../components/ui";
 import { countLabel } from "../lib/hierarchy";
 import { isActive, resourceTypeLabel } from "../lib/operations";
@@ -37,6 +38,14 @@ function lastOperationFilter(state: OperationState | undefined): keyof typeof la
   if (isActive(state)) return "active";
   if (state === "failed" || state === "interrupted") return "failed";
   return state;
+}
+
+// Failures come first, then work in progress; everything else keeps the order the API returned.
+const urgent = ["failed", "interrupted", "active"];
+
+function urgency(resource: WorkloadSummary) {
+  const index = urgent.indexOf(resourceHealth(resource));
+  return index < 0 ? urgent.length : index;
 }
 
 function useInventory() {
@@ -116,7 +125,7 @@ export function WorkloadsPage() {
       if (placement.startsWith("project:")) return resource.project_id === placement.slice(8);
       if (placement.startsWith("direct:")) return resource.project_id === placement.slice(7) && !resource.environment_id;
       return !placement || resource.environment_id === placement;
-    });
+    }).sort((a, b) => urgency(a) - urgency(b));
     const reset = () => {
       if (health) void navigate({ search: {}, replace: true });
       setSearch("");
@@ -145,7 +154,7 @@ export function WorkloadsPage() {
         flush
       >
         <div className="flex flex-wrap gap-2 border-b border-line p-3">
-          {healthStatuses.map(({ id, label }) => (
+          {healthStatuses.map(({ id, label, tone }) => (
             <Button
               size="sm"
               key={id}
@@ -158,6 +167,7 @@ export function WorkloadsPage() {
                 void navigate({ search: next.size ? { health: [...next].join(",") } : {}, replace: true });
               }}
             >
+              <StatusDot tone={tone} />
               {label} · {workloads.data.filter((row) => resourceHealth(row) === id).length}
             </Button>
           ))}

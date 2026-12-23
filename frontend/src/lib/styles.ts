@@ -3,10 +3,13 @@ export type Variant = "primary" | "secondary" | "ghost" | "danger";
 // "sm" is for buttons inside table rows, list rows and dense toolbars; "md" is everywhere else.
 export type Size = "sm" | "md";
 
+// Toggle buttons keep an outline while on, so the state does not rest on a background shade alone.
+const pressed = "aria-pressed:bg-hover aria-pressed:text-fg aria-pressed:inset-ring aria-pressed:inset-ring-fg-subtle";
+
 const variants: Record<Variant, string> = {
   primary: "border border-fg bg-fg text-canvas hover:border-white hover:bg-white disabled:border-line disabled:bg-raised disabled:text-fg-disabled",
-  secondary: "border border-line-strong bg-raised text-fg hover:bg-hover disabled:border-line disabled:bg-surface disabled:text-fg-disabled",
-  ghost: "text-fg-muted hover:bg-hover hover:text-fg disabled:bg-transparent disabled:text-fg-disabled",
+  secondary: `${pressed} border border-line-strong bg-raised text-fg hover:bg-hover disabled:border-line disabled:bg-surface disabled:text-fg-disabled`,
+  ghost: `${pressed} text-fg-muted hover:bg-hover hover:text-fg disabled:bg-transparent disabled:text-fg-disabled`,
   danger: "border border-bad-line text-bad hover:bg-bad-tint disabled:border-line disabled:bg-transparent disabled:text-fg-disabled",
 };
 
@@ -20,7 +23,7 @@ export function buttonClass(variant: Variant = "secondary", extra = "", size: Si
 }
 
 export const inputClass =
-  "block min-w-0 w-full rounded-md border border-line-input bg-panel px-2.5 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle hover:border-fg-subtle focus:border-info focus:outline-none focus-visible:outline-none focus:ring-1 focus:ring-info disabled:border-line disabled:text-fg-disabled aria-[invalid=true]:border-bad";
+  "block min-w-0 w-full rounded-md border border-line-input bg-panel px-2.5 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle hover:border-fg-subtle focus:border-info focus:outline-none focus-visible:outline-none focus:ring-1 focus:ring-info disabled:border-line disabled:text-fg-disabled aria-[invalid=true]:border-bad pointer-coarse:min-h-11";
 
 export function describedBy(id: string, error?: string, hint?: unknown) {
   if (error) return `${id}-error`;
@@ -28,7 +31,7 @@ export function describedBy(id: string, error?: string, hint?: unknown) {
 }
 
 export const tabLinkClass =
-  "inline-flex h-9 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-[13px] text-fg-muted hover:text-fg focus-visible:-outline-offset-2 data-[status=active]:border-fg data-[status=active]:font-medium data-[status=active]:text-fg";
+  "inline-flex h-9 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-[13px] text-fg-muted hover:text-fg focus-visible:-outline-offset-2 data-[status=active]:border-fg data-[status=active]:font-medium data-[status=active]:text-fg";
 
 // In-content links stay underlined so they are identifiable without hover.
 export const linkClass = "rounded font-medium text-fg underline decoration-fg-subtle underline-offset-4 hover:decoration-fg";

@@ -26,17 +26,25 @@ import { canVerify, nodeAddress, platform } from "../lib/nodes";
 
 type VerifyMutation = ReturnType<typeof useVerifyNode>;
 
+// Same thresholds as Meter.
+function UsageValue({ percent }: { percent?: number }) {
+  if (percent === undefined) return <dd>Unknown</dd>;
+  if (percent >= 100) return <dd className="font-medium text-bad">{percent}% full</dd>;
+  if (percent >= 80) return <dd className="font-medium text-warn">{percent}% high</dd>;
+  return <dd>{percent}%</dd>;
+}
+
 function Usage({node}: {node:Node}) {
   const now = useNow(10_000);
   const metrics = node.capabilities?.metrics;
   if (!metrics || node.state !== "ready" || !(now - Date.parse(metrics.sampled_at) < 180_000)) {
     return <span className="text-xs text-fg-subtle">Usage unavailable</span>;
   }
-  const used = (total:number, available:number) => total > 0 ? Math.round(100 * (1 - available / total)) + "%" : "Unknown";
+  const used = (total:number, available:number) => total > 0 ? Math.round(100 * (1 - available / total)) : undefined;
   return <dl className="flex flex-wrap gap-3 text-xs tabular-nums">
-    <div><dt className="text-fg-muted">CPU</dt><dd>{Math.round(metrics.cpu_percent)}%</dd></div>
-    <div><dt className="text-fg-muted">Memory</dt><dd>{used(metrics.memory_total, metrics.memory_available)}</dd></div>
-    <div><dt className="text-fg-muted">Disk</dt><dd>{used(metrics.disk_total, metrics.disk_available)}</dd></div>
+    <div><dt className="text-fg-muted">CPU</dt><UsageValue percent={Math.round(metrics.cpu_percent)} /></div>
+    <div><dt className="text-fg-muted">Memory</dt><UsageValue percent={used(metrics.memory_total, metrics.memory_available)} /></div>
+    <div><dt className="text-fg-muted">Disk</dt><UsageValue percent={used(metrics.disk_total, metrics.disk_available)} /></div>
   </dl>;
 }
 
@@ -83,7 +91,7 @@ function NodeRow({ node, verify, admin, count }: { node: Node; verify: VerifyMut
   const capabilities = node.capabilities;
   return (
     <tr className={tableRowClass}>
-      <td className="py-3 pr-4 pl-4">
+      <td className="py-3 pr-4 pl-4 wrap-anywhere">
         <Link
           to="/nodes/$nodeId"
           params={{ nodeId: node.id }}
@@ -92,7 +100,7 @@ function NodeRow({ node, verify, admin, count }: { node: Node; verify: VerifyMut
           {node.name}
         </Link>
         <div className="mt-0.5 font-mono text-xs text-fg-muted md:hidden">{nodeAddress(node)}</div>
-        <div className="mt-0.5 text-xs text-fg-subtle lg:hidden">{platform(node) ?? "Not probed"}</div>
+        <div className="mt-0.5 text-xs text-fg-subtle xl:hidden">{platform(node) ?? "Not probed"}</div>
         {count !== undefined && <div className="text-xs text-fg-muted">{countLabel(count,"resource")}</div>}
         {admin && <div className="mt-2 xl:hidden"><Usage node={node} /></div>}
         {/* Phones show status as full-width lines here instead of a narrow column. */}
@@ -100,8 +108,8 @@ function NodeRow({ node, verify, admin, count }: { node: Node; verify: VerifyMut
           <NodeStatus node={node} />
         </div>
       </td>
-      <td className="hidden py-3 pr-4 font-mono text-xs text-fg-muted md:table-cell">{nodeAddress(node)}</td>
-      <td className="hidden py-3 pr-4 text-[13px] text-fg-muted lg:table-cell">
+      <td className="hidden py-3 pr-4 font-mono text-xs wrap-anywhere text-fg-muted md:table-cell">{nodeAddress(node)}</td>
+      <td className="hidden py-3 pr-4 text-[13px] text-fg-muted xl:table-cell">
         {platform(node) ?? <span className="text-fg-subtle">Not probed</span>}
         {capabilities && <div className="text-xs text-fg-subtle">Docker {capabilities.docker || "unknown"} / Compose {capabilities.compose || "unknown"}</div>}
       </td>
@@ -210,25 +218,25 @@ export function NodesPage() {
           <Section key={label} title={label + " (" + group.length + ")"} flush>
             <ClientPagination rows={group} label={label + " node pages"} noun="nodes">
               {(rows) => (
-            <table className="w-full text-left">
+            <table className="w-full table-fixed text-left">
               <caption className="sr-only">Nodes</caption>
               <thead>
                 <tr className={tableHeadClass}>
                   <th scope="col" className="py-2 pr-4 pl-4 font-medium">
                     Name
                   </th>
-                  <th scope="col" className="hidden py-2 pr-4 font-medium md:table-cell">
+                  <th scope="col" className="hidden w-44 py-2 pr-4 font-medium md:table-cell xl:w-1/6">
                     Address
                   </th>
-                  <th scope="col" className="hidden py-2 pr-4 font-medium lg:table-cell">
+                  <th scope="col" className="hidden w-1/5 py-2 pr-4 font-medium xl:table-cell">
                     Platform
                   </th>
-                  {admin && <th scope="col" className="hidden py-2 pr-4 font-medium xl:table-cell">Usage</th>}
-                  <th scope="col" className="hidden py-2 pr-4 font-medium sm:table-cell">
+                  {admin && <th scope="col" className="hidden w-1/5 py-2 pr-4 font-medium xl:table-cell">Usage</th>}
+                  <th scope="col" className="hidden w-48 py-2 pr-4 font-medium sm:table-cell xl:w-1/6">
                     Status
                   </th>
                   {admin && (
-                    <th scope="col" className="py-2 pr-4 text-right font-medium">
+                    <th scope="col" className="w-24 py-2 pr-4 text-right font-medium">
                       <span className="sr-only">Actions</span>
                     </th>
                   )}

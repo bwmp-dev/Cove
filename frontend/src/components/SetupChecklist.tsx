@@ -61,13 +61,13 @@ export function SetupChecklist() {
     );
   }
   const state = onboarding.data;
+  if (state.complete) return null;
   const failure = dismiss.isError && (
     <div className="border-b border-line p-3">
       <Notice tone="error">{errorMessage(dismiss.error)}</Notice>
     </div>
   );
   if (state.dismissed) {
-    if (state.complete) return null;
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-5 text-xs text-fg-muted sm:px-6">
         <span>Setup checklist hidden.</span>
@@ -87,10 +87,10 @@ export function SetupChecklist() {
   return (
     <Section
       title="Get started"
-      description={state.complete ? "Your first app is deployed." : `${done} of ${state.steps.length} steps done. Progress follows what exists in this team.`}
+      description={`${done} of ${state.steps.length} steps done. Progress follows what exists in this team.`}
       actions={
         <Button size="sm" variant="ghost" pending={dismiss.isPending} onClick={() => dismiss.mutate(true)}>
-          {state.complete ? "Hide" : "Skip for now"}
+          Skip for now
         </Button>
       }
       flush

@@ -71,17 +71,22 @@ test("guided setup, personal pins, tags, server-paged browser, bulk actions and 
   // The checklist follows real team state and can be skipped and reopened without changing anything else.
   const checklist = page.getByRole("region", { name: "Get started" });
   const showChecklist = page.getByRole("button", { name: "Show setup checklist", exact: true });
-  // The checklist renders nothing while its query is pending, so wait for either state before choosing.
-  await expect(checklist.or(showChecklist)).toBeVisible();
-  if (await showChecklist.isVisible()) await showChecklist.click();
-  await expect(checklist.getByRole("list", { name: "Setup steps" })).toBeVisible();
+  const onboarding = async () => (await (await page.request.get("/api/onboarding")).json()) as { dismissed: boolean; complete: boolean };
+  const complete = (await onboarding()).complete;
   await expect(page.getByRole("region", { name: "Activity", exact: true })).toBeVisible();
-  await capture(page, testInfo, "organization-dashboard");
-  await checklist.getByRole("button", { name: /^(Skip for now|Hide)$/ }).click();
-  await expect(checklist).not.toBeVisible();
-  const progress = (await (await page.request.get("/api/onboarding")).json()) as { dismissed: boolean; complete: boolean };
-  expect(progress.dismissed).toBe(true);
-  if (!progress.complete) {
+  if (complete) {
+    // Finished setup needs no dashboard space.
+    await expect(checklist.or(showChecklist)).not.toBeVisible();
+    await capture(page, testInfo, "organization-dashboard");
+  } else {
+    // The checklist renders nothing while its query is pending, so wait for either state before choosing.
+    await expect(checklist.or(showChecklist)).toBeVisible();
+    if (await showChecklist.isVisible()) await showChecklist.click();
+    await expect(checklist.getByRole("list", { name: "Setup steps" })).toBeVisible();
+    await capture(page, testInfo, "organization-dashboard");
+    await checklist.getByRole("button", { name: "Skip for now", exact: true }).click();
+    await expect(checklist).not.toBeVisible();
+    expect((await onboarding()).dismissed).toBe(true);
     await showChecklist.click();
     await expect(checklist).toBeVisible();
   }

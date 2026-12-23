@@ -7,6 +7,7 @@ import { managesTeam } from "../lib/permissions";
 import { useOnline } from "../lib/hooks";
 import { choiceClass, inputClass } from "../lib/styles";
 import { formatAbsolute } from "../lib/format";
+import { useDisplayTimeZone } from "../lib/timezone";
 import {
   draftErrors,
   fromPolicy,
@@ -25,17 +26,17 @@ import { Button, Field, Notice, Section, Subsection, SwitchField } from "./ui";
 
 export type PolicyScope = "team" | "project" | "environment";
 
-function policySummary(policy: DeploymentPolicyValue | undefined, failed: boolean) {
+function policySummary(policy: DeploymentPolicyValue | undefined, failed: boolean, displayZone: string | undefined) {
   if (failed) return "Could not load the policy";
   if (!policy) return "Loading policy";
   const parts = [policy.approval ? "Approval required" : "No approval required"];
   const now = Date.now();
   const freezes = [...(policy.freeze_from && policy.freeze_until ? [{ from: policy.freeze_from, until: policy.freeze_until }] : []), ...policy.freezes];
   const active = freezes.find((freeze) => Date.parse(freeze.from) <= now && now < Date.parse(freeze.until));
-  if (active) parts.push(`Frozen until ${formatAbsolute(active.until)}`);
+  if (active) parts.push(`Frozen until ${formatAbsolute(active.until, displayZone)}`);
   else {
     const upcoming = freezes.filter((freeze) => now < Date.parse(freeze.from)).sort((a, b) => Date.parse(a.from) - Date.parse(b.from))[0];
-    if (upcoming) parts.push(`Freeze from ${formatAbsolute(upcoming.from)}`);
+    if (upcoming) parts.push(`Freeze from ${formatAbsolute(upcoming.from, displayZone)}`);
   }
   const zone = policy.timezone || "UTC";
   if (policy.window_start && policy.window_end) parts.push(`Daily ${policy.window_start}–${policy.window_end} ${zone}`);
@@ -295,6 +296,7 @@ function SaveFailure({ error }: { error: unknown }) {
 }
 
 export function DeploymentPolicy({ scope, id }: { scope: PolicyScope; id: string }) {
+  const displayZone = useDisplayTimeZone();
   const admin = managesTeam(useCurrentTeam());
   const online = useOnline();
   const { query, save, value, dirty, shown, invalid, update, submit, discard } = usePolicyDraft(scope, id);
@@ -311,7 +313,7 @@ export function DeploymentPolicy({ scope, id }: { scope: PolicyScope; id: string
     <form onSubmit={onSubmit} noValidate aria-label={`${scope} deployment policy`} className="min-w-0 [&>section]:px-0 [&>section]:pt-0">
       <Section
         title="Deployment policy"
-        collapsed={{ summary: dirty ? "Unsaved changes" : policySummary(query.data, query.isError) }}
+        collapsed={{ summary: dirty ? "Unsaved changes" : policySummary(query.data, query.isError, displayZone) }}
         description={scopeDescriptions[scope]}
         flush
         footer={admin && value ? (

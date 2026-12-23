@@ -12,7 +12,9 @@ import { actionLabels, activeOperation, stateLabels } from "../lib/operations";
 import { can } from "../lib/permissions";
 import { inputClass, linkClass } from "../lib/styles";
 import { useResource } from "./workload-detail";
+import { AbsoluteTime } from "../components/RelativeTime";
 import { formatAbsolute } from "../lib/format";
+import { useDisplayTimeZone } from "../lib/timezone";
 import { ReasonField } from "../components/ReasonField";
 import { reasonError, withReason } from "../lib/operations";
 import { useEnvironmentHold } from "../components/EnvironmentSuspension";
@@ -35,6 +37,7 @@ function useOperationGate(workloadId: string, label: string) {
 }
 
 export function Promotion() {
+ const timeZone = useDisplayTimeZone();
  const target = useResource();
  const client = useQueryClient();
  const online = useOnline();
@@ -65,7 +68,7 @@ export function Promotion() {
   <form onSubmit={submit} className="space-y-4">
    <Notice tone="warn">Promotion deploys every service image and may restart containers. It does not copy database contents or undo schema changes. Review target settings and backups before promoting.</Notice>
    <Field id="promotion-source" label="Source resource"><Select id="promotion-source" className={inputClass} value={source} onChange={event => { setSource(event.target.value); setReleaseId(""); setRepository(""); }} required><option value="">Select resource</option>{resources.data?.filter(item => item.id !== target.id && item.project_id === target.project_id && item.kind !== "job" && can(item.permissions, "edit")).map(item => <option key={item.id} value={item.id}>{item.environment ?? "Project resource"} / {item.name}</option>)}</Select></Field>
-   <Field id="promotion-release" label="Source release"><Select id="promotion-release" name="release" key={source} value={releaseId} onChange={event => setReleaseId(event.target.value)} className={inputClass} required disabled={!releases.data}><option value="">Select successful retained release</option>{releases.data?.releases.map(release => <option key={release.id} value={release.id}>{formatAbsolute(release.created_at)} · {release.id}</option>)}</Select></Field>
+   <Field id="promotion-release" label="Source release"><Select id="promotion-release" name="release" key={source} value={releaseId} onChange={event => setReleaseId(event.target.value)} className={inputClass} required disabled={!releases.data}><option value="">Select successful retained release</option>{releases.data?.releases.map(release => <option key={release.id} value={release.id}>{formatAbsolute(release.created_at, timeZone)} · {release.id}</option>)}</Select></Field>
    <Field id="promotion-repository" label="Registry repository" optional hint="For images built locally and promotion to another node, enter a repository such as your-org/cove-releases. Cove publishes to the registry assigned to the source and uses immutable digests. Leave empty for same-node promotion or images already published."><input id="promotion-repository" name="repository" value={repository} onChange={event => setRepository(event.target.value)} className={inputClass} maxLength={200} /></Field>
    <ReasonField id="promotion-reason" value={reason} onChange={setReason} />
    {(resources.isError || releases.isError) && <Notice tone="error">{errorMessage(resources.error ?? releases.error)}</Notice>}
@@ -88,7 +91,7 @@ export function Promotion() {
     <dl className="divide-y divide-line break-all">
      <div className="py-3"><dt>From {origin?.name}</dt><dd className="font-mono text-xs">{releaseId}</dd></div>
      <div className="py-3"><dt>Deploy to</dt><dd>{target.name} · {targetEnvironment}</dd></div>
-     <div className="py-3"><dt>Release created</dt><dd>{release ? formatAbsolute(release.created_at) : "Unavailable"}</dd></div>
+     <div className="py-3"><dt>Release created</dt><dd>{release ? <AbsoluteTime value={release.created_at} /> : "Unavailable"}</dd></div>
      <div className="py-3"><dt>Registry repository</dt><dd>{repository.trim() || "Not specified"}</dd></div>
      <div className="py-3"><dt>Reason</dt><dd>{reason || "Not specified"}</dd></div>
     </dl>

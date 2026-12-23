@@ -115,7 +115,7 @@ test("environment pause and resume: real worker keeps containers, policies and i
   await page.goto(environmentUrl);
   const section = page.getByRole("region", { name: "Pause and resume" });
   await expect(section.getByText("Active", { exact: true })).toBeVisible();
-  await expect(section.getByRole("list", { name: "Pause state of resources in staging" }).getByRole("link", { name: "pause-web" })).toBeVisible();
+  await expect(section.getByRole("list", { name: "Pause state of resources in staging" })).toHaveCount(0);
   await capture(page, testInfo, "environment-active");
 
   // Pausing asks for confirmation and is only a queued request until the worker reports back.

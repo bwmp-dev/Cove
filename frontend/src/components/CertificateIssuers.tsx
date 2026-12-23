@@ -7,7 +7,8 @@ import { certificateAuthorityQuery, useCreateCertificateIssuer, useRemoveCertifi
 import { operationQuery } from "../api/queries";
 import type { CertificateAuthority, CertificateIssuer, CertificateZone, Route, RouteCertificate } from "../api/types";
 import { authorityTerms, hostnameList, issuerLimits, issuerPhase, issuerProviderLabel, issuerRetryable, issuerWorking, originValidityDays, validateIssuerDraft, validityLabel, type AuthorityTerms, type IssuerDraft, type IssuerDraftErrors, type IssuerProvider } from "../lib/certificates";
-import { formatAbsolute, shortId } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
+import { shortId } from "../lib/format";
 import { useOnline } from "../lib/hooks";
 import { choiceClass, describedBy, inputClass, linkClass } from "../lib/styles";
 import { ActionMenu } from "./ActionMenu";
@@ -176,7 +177,7 @@ function IssuerNotes({ issuer, editable }: { issuer: CertificateIssuer; editable
     <>
       {issuer.next_check_at && (
         <p className="text-xs text-fg-muted">
-          Next check <time dateTime={issuer.next_check_at}>{formatAbsolute(issuer.next_check_at)}</time>
+          Next check <time dateTime={issuer.next_check_at}><AbsoluteTime value={issuer.next_check_at} /></time>
         </p>
       )}
       {!issuer.auto_renew && issuerWorking(issuer.phase) && <p className="text-xs text-fg-muted">Automatic renewal is off. The request or route update already in progress still completes.</p>}
@@ -229,7 +230,7 @@ function AuthorityDetails({ issuer }: { issuer: CertificateIssuer }) {
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {issuer.terms_accepted_at ? (
           <span>
-            Terms accepted <time dateTime={issuer.terms_accepted_at}>{formatAbsolute(issuer.terms_accepted_at)}</time>
+            Terms accepted <time dateTime={issuer.terms_accepted_at}><AbsoluteTime value={issuer.terms_accepted_at} /></time>
           </span>
         ) : (
           <span>Terms acceptance time unavailable</span>

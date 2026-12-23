@@ -9,7 +9,7 @@ import { useOnline } from "../lib/hooks";
 import { inputClass } from "../lib/styles";
 import { containerColour, logContainers, logSearchTooLong, maxLogSearchBytes, type LogContainer } from "../lib/telemetry";
 import { NoMatches } from "./FilterToolbar";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { Select } from "./Select";
 import { Button, Notice, QueryError, Spinner } from "./ui";
 
@@ -211,7 +211,7 @@ export function LogHistory({ workloadId }: { workloadId: string }) {
               {page === 1 ? "Newest" : `Page ${page},`} {entries.length.toLocaleString("en")} {entries.length === 1 ? "line" : "lines"}
               {first && last && (
                 <>
-                  {" "}from <time dateTime={first.timestamp}>{formatAbsolute(first.timestamp)}</time> to <time dateTime={last.timestamp}>{formatAbsolute(last.timestamp)}</time>
+                  {" "}from <time dateTime={first.timestamp}><AbsoluteTime value={first.timestamp} /></time> to <time dateTime={last.timestamp}><AbsoluteTime value={last.timestamp} /></time>
                 </>
               )}
               , oldest first.

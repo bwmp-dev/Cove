@@ -711,6 +711,9 @@ function EnvironmentForm({ workload, savedKeys }: { workload: Workload; savedKey
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<WorkloadFormErrors>({});
   const dirty = rows.length > 0 || removed.size > 0;
+  const editor = useRef<HTMLDivElement>(null);
+  const saved = new Set(savedKeys);
+  const emptied = rows.filter((row) => row.value === "" && saved.has(row.key)).map((row) => row.key);
   const [filter, setFilter] = useState("");
   const visible = savedKeys.filter(key => key.toLowerCase().includes(filter.trim().toLowerCase()));
 
@@ -728,6 +731,12 @@ function EnvironmentForm({ workload, savedKeys }: { workload: Workload; savedKey
       else next.add(key);
       return next;
     });
+  }
+
+  function replace(key: string) {
+    update.reset();
+    setRows((current) => (current.some((row) => row.key === key) ? current : [...current, createRow(key)]));
+    requestAnimationFrame(() => [...(editor.current?.querySelectorAll("input") ?? [])].find((input) => input.getAttribute("aria-label") === `Value of ${key}`)?.focus());
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -764,8 +773,13 @@ function EnvironmentForm({ workload, savedKeys }: { workload: Workload; savedKey
                     <li key={key} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
                       <span className={`break-all font-mono text-xs ${removing ? "text-fg-subtle line-through" : "text-fg"}`}>{key}</span>
                       <span className="flex shrink-0 items-center gap-3">
-                        <span className="text-xs text-fg-subtle">{removing ? "Removed on save" : "Value hidden"}</span>
-                        <Button variant="ghost" size="sm" aria-pressed={removing} aria-label={removing ? `Keep ${key}` : `Remove ${key}`} onClick={() => toggle(key)}>
+                        <span className={`text-xs text-fg-subtle ${removing ? "" : "max-sm:hidden"}`}>{removing ? "Removed on save" : "Value hidden"}</span>
+                        {!removing && (
+                          <Button variant="ghost" size="sm" aria-label={`Replace ${key}`} onClick={() => replace(key)}>
+                            Replace
+                          </Button>
+                        )}
+                        <Button variant="ghost" size="sm" aria-label={removing ? `Keep ${key}` : `Remove ${key}`} onClick={() => toggle(key)}>
                           {removing ? "Keep" : "Remove"}
                         </Button>
                       </span>
@@ -775,7 +789,7 @@ function EnvironmentForm({ workload, savedKeys }: { workload: Workload; savedKey
               </ul>
             )}
           </div>
-          <div className="space-y-2">
+          <div ref={editor} className="space-y-2">
             <h3 className="text-[13px] font-medium text-fg">Add or replace variables</h3>
             <p className="text-xs text-fg-muted">Use an existing name to replace its saved value.</p>
             <EnvironmentEditor
@@ -786,6 +800,7 @@ function EnvironmentForm({ workload, savedKeys }: { workload: Workload; savedKey
                 setRows(next);
               }}
             />
+            {emptied.length > 0 && <Notice tone="warn">Saving replaces the current value of {emptied.join(", ")} with an empty value.</Notice>}
             {errors.environment && <p className="text-xs text-bad">{errors.environment}</p>}
           </div>
           <SecretReferenceBuilder

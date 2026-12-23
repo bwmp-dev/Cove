@@ -12,6 +12,7 @@ import { needsAttention, operationLabel, resourceState, useLastOperations, type 
 import { Select } from "./Select";
 import { StatusLabel } from "./status";
 import { Button, Notice, QueryError, Section } from "./ui";
+import { useMediaQuery } from "./useMediaQuery";
 import { ViewSwitcher } from "./ViewSwitcher";
 
 export interface MatrixRow {
@@ -66,6 +67,8 @@ export function ResourceMatrix({ project, resources }: { project: Project; resou
   const [filter, setFilter] = useState<"all" | "differences">("all");
   const [comparing, setComparing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  // Phones list each environment under the name; columns would hide every environment after the first.
+  const wide = useMediaQuery("(min-width: 40rem)");
   const shared = resources.filter((resource) => !resource.environment_id).length;
   const environmentResources = resources.length - shared;
   const shown = filter === "differences" ? differing : rows;
@@ -112,13 +115,13 @@ export function ResourceMatrix({ project, resources }: { project: Project; resou
             <p className="px-4 py-3 text-[13px] text-fg-muted">Every name is in each environment with the same status.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-max text-left text-[13px]">
+              <table className="w-full text-left text-[13px] sm:min-w-max">
                 <caption className="sr-only">Resources in {project.name} by environment</caption>
                 <thead>
                   <tr className={tableHeadClass}>
-                    <th scope="col" className="w-full min-w-36 pl-4">Resource</th>
-                    {columns.map((environment) => (
-                      <th key={environment.id} scope="col" className="min-w-28 pr-4 align-bottom sm:min-w-36">
+                    <th scope="col" className="min-w-36 pl-4">Resource</th>
+                    {wide && columns.map((environment) => (
+                      <th key={environment.id} scope="col" className="min-w-36 py-2 pr-4 align-bottom">
                         <ColumnHeading project={project} environment={environment} rows={rows} status={status} />
                       </th>
                     ))}
@@ -141,8 +144,22 @@ export function ResourceMatrix({ project, resources }: { project: Project; resou
                               {resourceTypeLabel(first.kind)}
                               <span className="lg:hidden"> · {placementText(row, production)}</span>
                             </p>
+                            {!wide && (
+                              <dl className="mt-1.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-x-3 gap-y-1 pl-5">
+                                {columns.map((environment) => {
+                                  const resource = row.cells.get(environment.id);
+                                  const state = resource && status(resource);
+                                  return (
+                                    <Fragment key={environment.id}>
+                                      <dt className="text-xs wrap-anywhere text-fg-muted">{environment.preview_id ? `Preview ${environment.name}` : environment.name}</dt>
+                                      <dd>{state ? <StatusLabel tone={state.tone} label={state.label} pulse={state.tone === "info"} /> : <span className="text-xs text-fg-subtle">{environment.preview_id ? "Not copied" : `Not in ${environment.name}`}</span>}</dd>
+                                    </Fragment>
+                                  );
+                                })}
+                              </dl>
+                            )}
                           </th>
-                          {columns.map((environment) => {
+                          {wide && columns.map((environment) => {
                             const resource = row.cells.get(environment.id);
                             if (!resource) return <td key={environment.id} className="py-2.5 pr-4 text-xs text-fg-subtle">{environment.preview_id ? "Not copied" : `Not in ${environment.name}`}</td>;
                             const state = status(resource);
@@ -157,7 +174,7 @@ export function ResourceMatrix({ project, resources }: { project: Project; resou
                         </tr>
                         {expanded && (
                           <tr className="border-b border-line">
-                            <td colSpan={columns.length + 2} className="bg-panel p-0">
+                            <td colSpan={wide ? columns.length + 2 : 1} className="bg-panel p-0">
                               <RowDetail row={row} columns={columns} production={production} status={status} lastOperation={lastOperation} />
                             </td>
                           </tr>
@@ -361,7 +378,7 @@ export function NeedsAttention({ project, resources }: { project: Project; resou
   return (
     <Section
       title="Needs attention"
-      description={failing.length === 0 ? "Nothing is failing or interrupted." : `${countLabel(failing.length, "resource")} with a failed or interrupted last operation.`}
+      description={failing.length === 0 ? "No failed or interrupted operations." : `${countLabel(failing.length, "resource")} with a failed or interrupted last operation.`}
       flush={failing.length > 0}
       actions={
         <Link to="/operations" search={failing.length > 0 ? { state: "failed" } : {}} className={buttonClass("ghost")}>

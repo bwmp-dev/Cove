@@ -35,7 +35,7 @@ import {
   Webhook,
   type LucideIcon,
 } from "lucide-react";
-import { createContext, use, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createContext, use, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, isStatus } from "../api/client";
 import { useCancelOperation, useQueueOperation } from "../api/mutations";
 import { projectsQuery, type Project } from "../api/projects";
@@ -74,6 +74,7 @@ import { OperationHistory } from "../components/OperationsTable";
 import { useMediaQuery } from "../components/useMediaQuery";
 import { Select } from "../components/Select";
 import { formatAbsolute, formatAbsoluteInZone } from "../lib/format";
+import { useDisplayTimeZone } from "../lib/timezone";
 import { ContainerLogs } from "../components/Runtime";
 import { StatusLabel } from "../components/status";
 import { Breadcrumbs, Button, DefinitionList, EmptyState, LoadingRows, MetaList, Notice, PageHeader, QueryError, Section } from "../components/ui";
@@ -82,7 +83,7 @@ import { useOnline } from "../lib/hooks";
 import { backupRights, can, currentTeam, managesTeam, pitrRights } from "../lib/permissions";
 import { pitrApplies } from "../lib/pitr";
 import { useSession } from "../lib/session";
-import { actionLabels, activeOperation, allowedActions, isActive, isSuspensionAction, latestDeploymentOperation, resourceTypeLabel, stateLabels, workerResult, workloadKind } from "../lib/operations";
+import { actionLabels, activeOperation, allowedActions, isActive, isSuspensionAction, latestDeploymentOperation, noOutputMessage, resourceTypeLabel, stateLabels, workerResult, workloadKind } from "../lib/operations";
 import { holdBlocks, holdReason, type EnvironmentHold } from "../lib/suspension";
 import { idleBlocks, idleReason, type IdleHold } from "../lib/idle";
 import { resultSummary } from "../lib/rollouts";
@@ -357,6 +358,7 @@ function ResourceHeader({ workload }: { workload: Workload }) {
   const node = nodes.data?.find((item) => item.id === workload.node_id);
   const placement = findPlacement(projects.data, workload.environment_id, workload.project_id);
   const latest = operations.data ? latestDeploymentOperation(operations.data, workload.id) : undefined;
+  const section = useCurrentSection(resourceSections(workload, true), workload.id);
   const admin = useSession()?.is_admin ?? false;
 
   return (
@@ -393,6 +395,7 @@ function ResourceHeader({ workload }: { workload: Workload }) {
         }
         icon={<ResourceIcon kind={workload.kind} className="size-4" />}
         title={workload.name}
+        documentTitle={section ? `${section.label} · ${workload.name}` : workload.name}
         description={
           <MetaList>
             <span key="kind">{workload.database ? `${resourceTypeLabel(workload.kind)} · ${engineName(workload.database.engine)} ${workload.database.version}` : resourceTypeLabel(workload.kind)}</span>
@@ -421,8 +424,8 @@ function ResourceHeader({ workload }: { workload: Workload }) {
         }
         actions={
           <>
-            <PinButton kind="workload" id={workload.id} name={workload.name} />
             {can(workload.permissions, "operate") && actions.buttons}
+            <PinButton kind="workload" id={workload.id} name={workload.name} />
           </>
         }
       />
@@ -656,16 +659,26 @@ function SectionLinks({ workload, links }: { workload: Workload; links: Resource
   ));
 }
 
+function useCurrentSection(groups: { label: string; links: ResourceSection[] }[], workloadId: string) {
+  const pathname = useRouterState({ select: (state) => state.location.pathname }).replace(/\/$/, "");
+  return groups
+    .flatMap((group) => group.links.map((link) => ({ group: group.label, ...link, path: link.to.replace("$resourceId", workloadId) })))
+    .find((link) => (link.exact ? pathname === link.path : pathname === link.path || pathname.startsWith(`${link.path}/`)));
+}
+
 // Phones get a disclosure naming the current section instead of a long horizontal strip.
 function MobileResourceNav({ workload, groups }: { workload: Workload; groups: { label: string; links: ResourceSection[] }[] }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname }).replace(/\/$/, "");
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === pathname;
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const current = groups
-    .flatMap((group) => group.links.map((link) => ({ group: group.label, ...link, path: link.to.replace("$resourceId", workload.id) })))
-    .find((link) => (link.exact ? pathname === link.path : pathname === link.path || pathname.startsWith(`${link.path}/`)));
+  // The panel hides on navigation; keep focus on the disclosure rather than losing it with the chosen link.
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (panel.current?.contains(document.activeElement)) trigger.current?.focus();
+  }, [pathname]);
+  const current = useCurrentSection(groups, workload.id);
 
   useEffect(() => {
     if (!open) return;
@@ -687,7 +700,7 @@ function MobileResourceNav({ workload, groups }: { workload: Workload; groups: {
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpenOn(open ? null : pathname)}
-        className="flex h-9 w-full items-center gap-2 rounded-md border border-line-strong bg-raised px-3 text-left text-[13px] text-fg hover:bg-hover"
+        className="flex h-9 pointer-coarse:h-11 w-full items-center gap-2 rounded-md border border-line-strong bg-raised px-3 text-left text-[13px] text-fg hover:bg-hover"
       >
         {CurrentIcon && <CurrentIcon aria-hidden className="size-4 shrink-0 text-fg-muted" />}
         <span className="min-w-0 flex-1 truncate">
@@ -697,7 +710,7 @@ function MobileResourceNav({ workload, groups }: { workload: Workload; groups: {
         <ChevronDown aria-hidden className={`size-4 shrink-0 text-fg-muted transition-transform ${open ? "rotate-180" : ""}`} />
         <span className="sr-only">, show all sections</span>
       </button>
-      <div id={panelId} hidden={!open} className="mt-2 space-y-3 pb-1">
+      <div ref={panel} id={panelId} hidden={!open} className="mt-2 space-y-3 pb-1">
         {groups.map((group) => (
           <div key={group.label}>
             <p className={groupLabelClass}>{group.label}</p>
@@ -734,10 +747,22 @@ function ResourceMenu({ workload, group }: { workload: Workload; group: { label:
       document.removeEventListener("focusin",close);
     };
   },[]);
+  useEffect(() => {
+    const menu = ref.current;
+    if (!menu?.open) return;
+    if (menu.contains(document.activeElement)) menu.querySelector("summary")?.focus();
+    menu.open = false;
+  }, [path]);
   return (
     <details ref={ref} className="relative">
       <summary className={tabLinkClass+" cursor-pointer list-none"} data-status={current?"active":"inactive"}>
-        {group.label === "Deploy" ? "Deployment" : group.label}
+        <span>{group.label === "Deploy" ? "Deployment" : group.label}</span>
+        {current && (
+          <span className="font-normal text-fg-muted">
+            <span className="sr-only">, </span>
+            {current.label}
+          </span>
+        )}
         <ChevronDown aria-hidden className="size-3.5"/>
       </summary>
       <div className="absolute top-full right-0 z-20 max-h-[65vh] w-60 overflow-y-auto rounded-md border border-line-strong bg-panel p-1 shadow-lg">
@@ -749,13 +774,12 @@ function ResourceMenu({ workload, group }: { workload: Workload; group: { label:
 
 function ResourceNav({ workload }: { workload: Workload }) {
   const groups = resourceSections(workload, can(workload.permissions, "read_secrets") && can(workload.permissions, "edit_configuration"));
-  const path = useRouterState({select: state=>state.location.pathname});
   const direct = (link: ResourceSection) => link.to.endsWith("/database") || link.to.endsWith("/schedule");
   const primary = groups.flatMap(g=>g.label==="Monitor" ? g.links : g.links.filter(direct));
   return (
     <>
       <MobileResourceNav workload={workload} groups={groups} />
-      <nav key={path} aria-label="Resource sections" className="hidden flex-wrap items-center justify-between gap-x-2 border-b border-line px-4 lg:flex">
+      <nav aria-label="Resource sections" className="hidden flex-wrap items-center justify-between gap-x-2 border-b border-line px-4 lg:flex">
         <div className="flex flex-wrap">
           {primary.map(({to, label, icon: Icon, exact})=>(
             <Link key={to} to={to} params={{resourceId:workload.id}} activeOptions={{exact:Boolean(exact)}} className={tabLinkClass}>
@@ -775,6 +799,7 @@ function ResourceNav({ workload }: { workload: Workload }) {
 
 function RunSummary({ workload, runs }: { workload: Workload; runs: Operation[] }) {
   const schedule = useQuery(jobScheduleQuery(workload.id));
+  const timeZone = useDisplayTimeZone();
   const success = runs.find(run => run.state === "succeeded");
   function nextRun() {
     if (schedule.data?.ownership_required) return "Owner required";
@@ -782,7 +807,7 @@ function RunSummary({ workload, runs }: { workload: Workload; runs: Operation[] 
     if (schedule.isError && !schedule.data) return "Unavailable";
     if (schedule.isPending) return "Loading";
     const next = schedule.data?.next_run_at;
-    if (next && schedule.data) return formatAbsoluteInZone(next, schedule.data.timezone) ?? formatAbsolute(next);
+    if (next && schedule.data) return formatAbsoluteInZone(next, schedule.data.timezone) ?? formatAbsolute(next, timeZone);
     return schedule.isError ? "Unavailable" : "Not scheduled";
   }
   return (
@@ -839,6 +864,7 @@ export function ResourceOverview() {
   const projects = useQuery(projectsQuery);
   const kind = workloadKind(workload.kind);
   const active = operations.data ? activeOperation(operations.data, workload.id) : undefined;
+  const runtime = useQuery(workloadRuntimeQuery(workload.id, Boolean(active)));
   const history = operations.data ?? [];
   const wide = useMediaQuery("(min-width: 80rem)");
   const deployments = history.filter(op => op.action === "deploy" || op.action === "rollback");
@@ -847,12 +873,16 @@ export function ResourceOverview() {
   const selected = deployments.find(op => op.id === selectedOutput);
   const latest = selected ?? active ?? latestDeploymentOperation(history, workload.id);
   const [showOutput, setShowOutput] = useState(false);
+  const timeZone = useDisplayTimeZone();
+  const failureShown = !wide && !selected && Boolean(latest?.result?.error);
+  const outputLabel = kind === "job" ? "Last run" : "Deployment output";
   const output = (
         <Section title={selected ? "Earlier output" : active ? "Active operation" : kind === "job" ? "Last run" : "Latest deployment output"}>
+          <div className="space-y-4">
           {deployments.length > 1 && (
             <Select aria-label="Choose operation output" value={selected?.id ?? ""} onChange={event => setSelectedOutput(event.target.value)}>
               <option value="">Follow latest</option>
-              {deployments.slice(1).map(op => <option key={op.id} value={op.id}>{actionLabels[op.action]} / {formatAbsolute(op.created_at)} / {stateLabels[op.state]}</option>)}
+              {deployments.slice(1).map(op => <option key={op.id} value={op.id}>{actionLabels[op.action]} / {formatAbsolute(op.created_at, timeZone)} / {stateLabels[op.state]}</option>)}
             </Select>
           )}
           {operations.isPending ? (
@@ -863,17 +893,23 @@ export function ResourceOverview() {
             <LatestOperation key={latest.id} operation={latest} kind={kind} />
           ) : (
             <p className="text-[13px] text-fg-muted">
-              {kind === "job" ? "This job has not run recently. Deploy runs it once." : "No recent operations. Deploy to start the resource on its node."}
+              {noOutputMessage(workload, runtime.isError ? undefined : runtime.data?.containers)}
             </p>
           )}
+          </div>
         </Section>
   );
   return (
     <>
       <StagedRollout workload={workload} operationActive={Boolean(active)} />
       {kind === "job" && <RunSummary workload={workload} runs={deployments} />}
+      {!wide && latest && !selected && (
+        <div className="px-4 pt-5 empty:hidden sm:px-6">
+          <OperationResultNotice operation={latest} action={<Button size="sm" onClick={() => setShowOutput(true)}>Open output</Button>} />
+        </div>
+      )}
       <div className="grid min-w-0 gap-x-4 xl:grid-cols-2 xl:px-6 xl:[&_section]:px-0">
-        <Section title="Container logs" actions={<Button className="xl:hidden!" size="sm" onClick={() => setShowOutput(true)}>{kind === "job" ? "Last run" : "Deployment output"}</Button>}>
+        <Section title="Container logs" actions={!failureShown && <Button className="xl:hidden!" size="sm" onClick={() => setShowOutput(true)}>{outputLabel}</Button>}>
           <ContainerLogs key={workload.id} workloadId={workload.id} />
         </Section>
         {wide && <div className="min-w-0">{output}</div>}

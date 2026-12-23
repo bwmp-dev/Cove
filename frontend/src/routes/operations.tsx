@@ -175,7 +175,7 @@ export function OperationsPage() {
                   <h3 className="border-y border-line bg-panel px-4 py-2 text-xs font-medium">
                     {group} · {rows.length}
                   </h3>
-                  <ClientPagination rows={rows} resetKey={JSON.stringify([query,search])} label={group+" pages"} noun="operations">{page => <OperationsTable operations={page} history={operations.data} workloadNames={names} caption={group} />}</ClientPagination>
+                  <ClientPagination rows={rows} resetKey={JSON.stringify([query,search])} label={group+" pages"} noun="operations">{page => <OperationsTable operations={page} history={operations.data} resources={workloads.data ?? []} caption={group} />}</ClientPagination>
                 </div>
               ) : null;
             })

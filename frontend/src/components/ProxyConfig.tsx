@@ -11,7 +11,7 @@ import { describedBy, inputClass, tableHeadClass, tableRowClass } from "../lib/s
 import { byteLength } from "../lib/workload-form";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ViewSwitcher } from "./ViewSwitcher";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { UnsavedChangesGuard } from "./SaveBar";
 import { StatusLabel } from "./status";
 import { Button, DefinitionList, Field, Notice, QueryError, Section } from "./ui";
@@ -36,7 +36,7 @@ export function ChangeOutcome({ change }: { change: ProxyChange }) {
       {change.message && <p>{change.message}</p>}
       {change.state === "restoring" && <p>The worker is retrying recovery. Wait for confirmation before making another change.</p>}
       {change.state === "applying" && <p>The live proxy has not confirmed the change yet.</p>}
-      {change.finished_at && <p className="mt-1 text-xs">Finished <time dateTime={change.finished_at}>{new Date(change.finished_at).toLocaleString()}</time></p>}
+      {change.finished_at && <p className="mt-1 text-xs">Finished <time dateTime={change.finished_at}><AbsoluteTime value={change.finished_at} /></time></p>}
       {change.problems && change.problems.length > 0 && (
         <div className="mt-2">
           <p className="font-medium text-fg">Problems</p>

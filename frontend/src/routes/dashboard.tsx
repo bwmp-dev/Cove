@@ -5,7 +5,7 @@ import { useState } from "react";
 import { errorMessage } from "../api/client";
 import { useQueueOperation } from "../api/mutations";
 import { projectsQuery, type Project } from "../api/projects";
-import { inventoryQuery, nodesQuery, operationsQuery } from "../api/queries";
+import { healthAlertsQuery, inventoryQuery, nodesQuery, operationsQuery } from "../api/queries";
 import type { Node, WorkloadSummary } from "../api/types";
 import { ViewSwitcher } from "../components/ViewSwitcher";
 import { Checkbox } from "../components/Checkbox";
@@ -14,6 +14,7 @@ import { OperationsTable } from "../components/OperationsTable";
 import { ActivityFeed } from "../components/ActivityFeed";
 import { SetupChecklist } from "../components/SetupChecklist";
 import { RelativeTime } from "../components/RelativeTime";
+import { HealthAlertList } from "../components/HealthAlerts";
 import { ResourceIcon } from "../components/ResourceIcon";
 import { Placement } from "../components/ResourceTable";
 import { NodeStateLabel, StatusDot } from "../components/status";
@@ -22,7 +23,8 @@ import { formatDuration } from "../lib/format";
 import { countLabel } from "../lib/hierarchy";
 import { useNow, useOnline } from "../lib/hooks";
 import { actionLabels, isActive, resourceTypeLabel, stateLabels } from "../lib/operations";
-import { can } from "../lib/permissions";
+import { can, currentTeam, managesTeam } from "../lib/permissions";
+import { useSession } from "../lib/session";
 import { healthStatuses, resourceHealth, type HealthStatus } from "../lib/resource-health";
 import { buttonClass, choiceClass, linkClass, listLinkClass, tableHeadClass, tableRowClass } from "../lib/styles";
 
@@ -118,6 +120,7 @@ function ResourceDetails({ resource, expanded, onToggle }: { resource: WorkloadS
     <>
       <button type="button" aria-expanded={expanded} onClick={onToggle} className="ml-auto min-h-10 text-fg @xl:hidden">
         {expanded ? "Hide details" : "Details"}
+        <span className="sr-only"> for {resource.name}</span>
       </button>
       {expanded && (
         <div className="w-full space-y-1 wrap-anywhere @xl:hidden">
@@ -125,7 +128,7 @@ function ResourceDetails({ resource, expanded, onToggle }: { resource: WorkloadS
             {resource.kind || "service"} on {resource.node}
           </p>
           <Link to="/resources/$resourceId" params={{ resourceId: resource.id }} className={linkClass}>
-            Open resource
+            Open resource<span className="sr-only"> {resource.name}</span>
           </Link>
         </div>
       )}
@@ -160,12 +163,12 @@ function ResourceRow({ resource, projects }: { resource: WorkloadSummary; projec
               className={`${expanded ? "flex" : "hidden"} flex-wrap items-center gap-2 @xl:hidden @xl:group-hover:flex @xl:group-focus-within:flex @xl:pointer-coarse:flex`}
             >
               {redeploy && (
-                <Button size="sm" disabled={!online || queue.isPending} onClick={() => setOpen(true)}>
+                <Button size="sm" aria-label={`${label} ${resource.name}`} disabled={!online || queue.isPending} onClick={() => setOpen(true)}>
                   {label}
                 </Button>
               )}
               <Link to="/operations/$operationId" params={{ operationId: op.id }} className={linkClass}>
-                View logs
+                View logs<span className="sr-only"> for {resource.name}</span>
               </Link>
             </div>
           )}
@@ -217,15 +220,9 @@ function Nodes({ nodes, resources }: { nodes: Node[]; resources: WorkloadSummary
                 params={{ nodeId: node.id }}
                 className={`flex h-full flex-wrap items-center gap-2 px-3 py-1.5 hover:bg-raised pointer-coarse:min-h-11 ${node.state === "ready" ? "bg-surface" : node.state === "unreachable" ? "bg-bad-tint" : "bg-warn-tint"}`}
               >
-                {node.state === "ready" && (
-                  <>
-                    <StatusDot tone="ok" />
-                    <span className="sr-only">Ready</span>
-                  </>
-                )}
                 <span className="wrap-anywhere">{node.name}</span>
-                {node.state !== "ready" && <NodeStateLabel state={node.state} />}
-                <span className="ml-auto text-xs text-fg-muted tabular-nums">{totals.get(node.id) ?? 0}</span>
+                <NodeStateLabel state={node.state} />
+                <span className="ml-auto text-xs text-fg-muted tabular-nums">{totals.get(node.id) ?? 0}<span className="sr-only"> resources</span></span>
               </Link>
             </li>
           ))}
@@ -288,8 +285,48 @@ function ActiveOperations({ resources }: { resources: WorkloadSummary[] }) {
   );
 }
 
-function Overview({ projects, resources, nodes }: { projects: Project[]; resources: WorkloadSummary[]; nodes: Node[] }) {
-  const [view, setView] = useState<"resources" | "nodes" | "activity">("resources");
+const alertLimit = 5;
+
+// Alerts come from container, node and backup checks, so they can be active while every operation succeeded.
+function HealthAlerts() {
+  const session = useSession();
+  const alerts = useQuery({ ...healthAlertsQuery, enabled: managesTeam(currentTeam(session)) || Boolean(session?.is_admin) });
+  if (alerts.isError) {
+    return (
+      <Section title="Health alerts">
+        <QueryError what="health alerts" error={alerts.error} onRetry={() => void alerts.refetch()} retrying={alerts.isFetching} />
+      </Section>
+    );
+  }
+  const active = alerts.data?.filter((alert) => alert.active) ?? [];
+  if (!active.length) return null;
+  return (
+    <Section
+      title="Health alerts"
+      description={active.length > alertLimit ? `Showing ${alertLimit} of ${active.length} active alerts` : `${active.length} active`}
+      actions={
+        <Link to="/notifications" hash="health-alerts" className={linkClass}>
+          View all
+        </Link>
+      }
+      flush
+    >
+      <HealthAlertList alerts={active.slice(0, alertLimit)} />
+    </Section>
+  );
+}
+
+type DashboardView = "resources" | "nodes" | "activity";
+
+interface OverviewProps {
+  projects: Project[];
+  resources: WorkloadSummary[];
+  nodes: Node[];
+  view: DashboardView;
+  setView: (view: DashboardView) => void;
+}
+
+function Overview({ projects, resources, nodes, view, setView }: OverviewProps) {
   const [selected, setSelected] = useState(attention);
   const totals = counts(resources);
   const matching = resources
@@ -404,7 +441,7 @@ function Overview({ projects, resources, nodes }: { projects: Project[]; resourc
                 </ul>
               </>
             ) : (
-              <EmptyState title={problems ? "No matching issues" : "No matching resources"}>No resources match the selected statuses.</EmptyState>
+              <EmptyState title={problems ? "No failed or interrupted operations" : "No matching resources"}>No resources match the selected statuses.</EmptyState>
             )}
           </Section>
         </div>
@@ -426,6 +463,7 @@ export function DashboardPage() {
   const resources = useQuery(inventoryQuery);
   const operations = useQuery(operationsQuery);
   const nodes = useQuery(nodesQuery);
+  const [view, setView] = useState<DashboardView>("resources");
   const failed = [projects, resources, nodes].find((query) => query.isError);
   return (
     <>
@@ -441,27 +479,31 @@ export function DashboardPage() {
         }
       />
       <SetupChecklist />
+      <HealthAlerts />
       {failed ? (
         <Section title="Overview">
           <QueryError what="dashboard data" error={failed.error} onRetry={() => void failed.refetch()} retrying={failed.isFetching} />
         </Section>
       ) : projects.data && resources.data && nodes.data ? (
-        <Overview projects={projects.data} resources={resources.data} nodes={nodes.data} />
+        <Overview projects={projects.data} resources={resources.data} nodes={nodes.data} view={view} setView={setView} />
       ) : (
         <LoadingRows label="Loading dashboard" />
       )}
-      <Section title="Recent operations" actions={<Link to="/operations" className={linkClass}>View all</Link>} flush>
-        {operations.isError ? (
-          <QueryError what="recent operations" error={operations.error} onRetry={() => void operations.refetch()} retrying={operations.isFetching} />
-        ) : operations.isPending ? (
-          <LoadingRows label="Loading operations" />
-        ) : operations.data.length ? (
-          <OperationsTable operations={operations.data.slice(0, 10)} history={operations.data} workloadNames={new Map(resources.data?.map(resource => [resource.id, resource.name]))} caption="Recent operations" />
-        ) : (
-          <EmptyState title="No operations yet">Deployment and other resource operations will appear here.</EmptyState>
-        )}
-      </Section>
-      <ActivityFeed />
+      {/* Narrow screens show these under the Activity view; when the overview failed there is no switcher to reach them. */}
+      <div className={view === "activity" || failed ? "" : "hidden xl:block"}>
+        <Section title="Recent operations" actions={<Link to="/operations" className={linkClass}>View all</Link>} flush>
+          {operations.isError ? (
+            <QueryError what="recent operations" error={operations.error} onRetry={() => void operations.refetch()} retrying={operations.isFetching} />
+          ) : operations.isPending ? (
+            <LoadingRows label="Loading operations" />
+          ) : operations.data.length ? (
+            <OperationsTable operations={operations.data.slice(0, 10)} history={operations.data} resources={resources.data ?? []} caption="Recent operations" />
+          ) : (
+            <EmptyState title="No operations yet">Deployment and other resource operations will appear here.</EmptyState>
+          )}
+        </Section>
+        <ActivityFeed />
+      </div>
     </>
   );
 }

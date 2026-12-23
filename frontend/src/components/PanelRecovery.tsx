@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { errorMessage } from "../api/client";
 import { connectionsQuery } from "../api/connections";
 import { panelRecoveryQuery, usePanelRecoveryAction, useSavePanelBackup, type PanelJobState, type PanelRecovery as Recovery, type PanelSnapshot } from "../api/panel-recovery";
-import { formatAbsolute, shortId } from "../lib/format";
+import { shortId } from "../lib/format";
 import { useNow, useOnline } from "../lib/hooks";
 import type { Tone } from "../lib/nodes";
 import {
@@ -30,7 +30,7 @@ import { inputClass, tableHeadClass, tableRowClass } from "../lib/styles";
 import { formatBinaryBytes } from "../lib/telemetry";
 import { ConfirmDialog, Dialog } from "./ConfirmDialog";
 import { CopyButton } from "./CopyButton";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { SaveBar, UnsavedChangesGuard } from "./SaveBar";
 import { Select } from "./Select";
 import { StatusLabel } from "./status";
@@ -377,7 +377,7 @@ function RestoreDialog({ snapshot, publicOrigin, onClose }: { snapshot: PanelSna
         <DefinitionList
           compact
           items={[
-            { term: "Taken", value: formatAbsolute(snapshot.created_at) },
+            { term: "Taken", value: <AbsoluteTime value={snapshot.created_at} /> },
             { term: "Version", value: <span className="font-mono text-xs break-all">{snapshot.version || "Unknown"}</span> },
             { term: "Snapshot", value: <span className="font-mono text-xs break-all">{snapshot.id}</span> },
             { term: "Address", value: <span className="break-all">{publicOrigin}</span> },
@@ -480,7 +480,7 @@ function Snapshots({ recovery, blocked }: { recovery: Recovery; blocked: string 
                     ) : (
                       <Button size="sm" variant="ghost" disabled={blocked !== undefined} title={blocked} onClick={() => setRestoring(snapshot)}>
                         <RotateCw aria-hidden className="size-3.5" />
-                        Restore<span className="sr-only"> snapshot from {formatAbsolute(snapshot.created_at)}</span>
+                        Restore<span className="sr-only"> snapshot from <AbsoluteTime value={snapshot.created_at} /></span>
                       </Button>
                     )}
                   </td>

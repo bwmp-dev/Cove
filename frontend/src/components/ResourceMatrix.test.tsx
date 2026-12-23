@@ -87,3 +87,11 @@ it("lists failing resources with their environment", () => {
   expect(within(list).getByText("Deploy failed · production")).toBeInTheDocument();
   expect(within(list).getByText("Run failed · production")).toBeInTheDocument();
 });
+
+// A full-width column inside a max-content table makes browsers lay the table out a million pixels wide.
+it("never pairs a full-width column with the max-content table", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  renderWithClient(<ResourceMatrix project={project} resources={resources} />);
+  for (const header of screen.getAllByRole("columnheader")) expect(header).not.toHaveClass("w-full");
+  vi.unstubAllGlobals();
+});

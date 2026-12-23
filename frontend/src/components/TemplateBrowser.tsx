@@ -3,7 +3,8 @@ import { ArrowLeft, ExternalLink, FileCode2, Trash2 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { errorMessage, isStatus } from "../api/client";
 import { entryKey, templatesQuery, useDeleteTeamTemplate, type CatalogueTemplate, type TemplateEntry, type TemplateEvidence, type TemplateVariable } from "../api/templates";
-import { formatAbsolute, formatBytes } from "../lib/format";
+import { AbsoluteTime } from "./RelativeTime";
+import { formatBytes } from "../lib/format";
 import { useOnline } from "../lib/hooks";
 import { useCurrentTeam } from "../lib/session";
 import { describedBy, inputClass, linkClass } from "../lib/styles";
@@ -475,7 +476,7 @@ function Evidence({ validation, origin }: { validation: TemplateEvidence; origin
           ))}
         </p>
       )}
-      {validation.checked_at && <p className="text-fg-muted">Checked {formatAbsolute(validation.checked_at)}</p>}
+      {validation.checked_at && <p className="text-fg-muted">Checked <AbsoluteTime value={validation.checked_at} /></p>}
       <p className="text-fg-muted">
         {validation.runtime === "started_healthy"
           ? "Recorded on Cove's own test Docker host. It does not guarantee the template runs on your worker; run preflight after creating the resource."

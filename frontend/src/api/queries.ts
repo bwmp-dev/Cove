@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { ApiError, request } from "./client";
-import type { AuthConfig, AutoscaleState, GitDeployKey, GitHubSourceConnection, IdlePolicy, JobSchedule, Node, Operation, OperationLogs, RestartPolicy, TeamMembership, TeamPermission, Workload, WorkloadImages, WorkloadObservations, WorkloadRuntime, WorkloadSummary } from "./types";
+import type { AuthConfig, AutoscaleState, GitDeployKey, GitHubSourceConnection, HealthAlert, IdlePolicy, JobSchedule, Node, Operation, OperationLogs, RestartPolicy, TeamMembership, TeamPermission, Workload, WorkloadImages, WorkloadObservations, WorkloadRuntime, WorkloadSummary } from "./types";
 import { isActive } from "../lib/operations";
 import { rememberTeam } from "../lib/team";
 
@@ -77,6 +77,12 @@ export const workloadsQuery = queryOptions({
 export const inventoryQuery = queryOptions({
   ...workloadsQuery,
   refetchInterval: query => query.state.data?.some(r => r.last_operation && isActive(r.last_operation.state)) ? 2_500 : 30_000,
+});
+
+export const healthAlertsQuery = queryOptions({
+  queryKey: ["health-alerts"],
+  queryFn: ({ signal }) => request<HealthAlert[]>("GET", "/api/notifications/health", undefined, signal),
+  refetchInterval: 30_000,
 });
 
 export const workloadQuery = (id: string) =>

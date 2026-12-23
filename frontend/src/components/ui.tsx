@@ -1,8 +1,9 @@
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Info, LoaderCircle, RotateCw, XCircle } from "lucide-react";
-import { Children, isValidElement, useId, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from "react";
+import { Children, isValidElement, useEffect, useId, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from "react";
 import { errorMessage } from "../api/client";
 import { buttonClass, type Size, type Variant } from "../lib/styles";
 import { ErrorRemediation } from "./ErrorRemediation";
+import { ScrollStrip } from "./ScrollStrip";
 import { Switch } from "./Switch";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -159,7 +160,9 @@ export function Breadcrumbs({ children }: { children: ReactNode }) {
 }
 
 interface PageHeaderProps {
-  title: ReactNode;
+  title: string;
+  // Browser tab title when the page is one section of a larger entity, for example "Logs · api".
+  documentTitle?: string;
   description?: ReactNode;
   actions?: ReactNode;
   breadcrumbs?: ReactNode;
@@ -168,7 +171,13 @@ interface PageHeaderProps {
   tabs?: ReactNode;
 }
 
-export function PageHeader({ title, description, actions, breadcrumbs, icon, tabs }: PageHeaderProps) {
+export function PageHeader({ title, documentTitle = title, description, actions, breadcrumbs, icon, tabs }: PageHeaderProps) {
+  useEffect(() => {
+    document.title = `${documentTitle} · Cove`;
+    return () => {
+      document.title = "Cove";
+    };
+  }, [documentTitle]);
   return (
     <header className={`page-bleed border-b border-line ${tabs ? "" : "pb-4"}`}>
       <div className="mx-auto max-w-page px-4 pt-4 sm:px-6">
@@ -189,10 +198,13 @@ export function PageHeader({ title, description, actions, breadcrumbs, icon, tab
   );
 }
 
-export function TabNav({ label, children }: { label: string; children: ReactNode }) {
+// Pass the current path so the selected tab scrolls into view when it changes.
+export function TabNav({ label, current, children }: { label: string; current: string; children: ReactNode }) {
   return (
-    <nav aria-label={label} className="-mb-px overflow-x-auto">
-      <div className="flex w-max min-w-full gap-1">{children}</div>
+    <nav aria-label={label} className="-mb-px">
+      <ScrollStrip current={current}>
+        <div className="flex gap-1">{children}</div>
+      </ScrollStrip>
     </nav>
   );
 }
@@ -261,7 +273,7 @@ export function Section({ title, description, children, actions, flush = false, 
                 aria-expanded={open}
                 aria-controls={bodyId}
                 onClick={() => setOpen(!open)}
-                className="-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-fg-muted"
+                className="-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-fg-muted pointer-coarse:min-h-11"
               >
                 <ChevronDown aria-hidden className={`size-4 shrink-0 text-fg-muted transition-transform ${open ? "" : "-rotate-90"}`} />
                 {title}

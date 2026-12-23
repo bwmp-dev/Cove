@@ -2,11 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { RotateCw, Search } from "lucide-react";
 import { workloadObservationsQuery } from "../api/queries";
 import type { Node, Workload, WorkloadObservations } from "../api/types";
-import { formatAbsolute } from "../lib/format";
 import { useOnline } from "../lib/hooks";
 import { formatDays } from "../lib/threshold-rules";
 import { isTransportRoute } from "../lib/route-transports";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { Button, DefinitionList, LoadingRows, MetaList, Notice, QueryError, Section, Subsection } from "./ui";
 
 const description = "Raw values the worker reports for certificate and container alert rules. They are read only when you inspect, before Cove removes events that happened during its own operations, so they are not alert counts.";
@@ -23,7 +22,7 @@ function CertificateExpiry({ expiresAt, sampledAt }: { expiresAt: string | null;
   return (
     <MetaList>
       <span>
-        {days > 0 ? "Expires" : "Expired"} <time dateTime={expiresAt}>{formatAbsolute(expiresAt)}</time>
+        {days > 0 ? "Expires" : "Expired"} <time dateTime={expiresAt}><AbsoluteTime value={expiresAt} /></time>
       </span>
       <span className={days > 0 ? undefined : "text-bad"}>{days > 0 ? `${formatDays(Math.floor(days * 10) / 10)} remaining when inspected` : "Expired when inspected"}</span>
     </MetaList>
@@ -36,7 +35,7 @@ function Observations({ observations, workload }: { observations: WorkloadObserv
     <div className="divide-y divide-line">
       <Subsection>
         <p className="text-xs text-fg-muted">
-          Inspected <RelativeTime value={observations.sampled_at} /> ({formatAbsolute(observations.sampled_at)})
+          Inspected <RelativeTime value={observations.sampled_at} /> (<AbsoluteTime value={observations.sampled_at} />)
         </p>
       </Subsection>
       <Subsection title="Docker events in the ten minutes before inspection">

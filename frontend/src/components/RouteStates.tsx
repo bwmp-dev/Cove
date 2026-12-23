@@ -29,12 +29,12 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
 
 export function NotFound() {
   return (
-    <div className="mx-auto max-w-lg px-4 py-24">
+    <main className="mx-auto max-w-lg px-4 py-24">
       <h1 className="text-base font-semibold text-fg">Page not found</h1>
       <p className="mt-2 text-[13px] text-fg-muted">The address does not match any page in Cove.</p>
-      <Link to="/projects" className={buttonClass("secondary", "mt-5")}>
-        Go to projects
+      <Link to="/dashboard" className={buttonClass("secondary", "mt-5")}>
+        Go to the dashboard
       </Link>
-    </div>
+    </main>
   );
 }

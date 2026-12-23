@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Operation } from "../api/types";
 import { holdReason, workerResult } from "../lib/operations";
 import { Notice } from "./ui";
@@ -18,7 +19,7 @@ function DnsWarningNotice({ warning }: { warning: string }) {
 }
 
 // Policy and quota holds also fill result.error for older clients; they are waits, not worker failures.
-export function OperationResultNotice({ operation }: { operation: Operation }) {
+export function OperationResultNotice({ operation, action }: { operation: Operation; action?: ReactNode }) {
   const result = operation.result;
   const hold = holdReason(operation);
   const warning = dnsWarning(operation);
@@ -33,7 +34,7 @@ export function OperationResultNotice({ operation }: { operation: Operation }) {
         </Notice>
       )}
       {!hold && result?.error && (
-        <Notice tone="error" title={workerResult(operation) ? "Worker error" : "Operation error"}>
+        <Notice tone={operation.state === "interrupted" ? "warn" : "error"} action={action} title={workerResult(operation) ? "Worker error" : "Operation error"}>
           <span className="font-mono text-xs break-words">{result.error}</span>
         </Notice>
       )}

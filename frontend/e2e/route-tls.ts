@@ -53,7 +53,9 @@ export function certificateAuthority() {
     run("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-config", path("openssl.cnf"), "-subj", `/CN=${commonName}`, "-keyout", path(`${label}.key`), "-out", path(`${label}.csr`));
     writeFileSync(path(`${label}.ext`), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=${names.map((name) => `DNS:${name}`).join(",")}\n`);
     run("x509", "-req", "-in", path(`${label}.csr`), "-CA", path("ca.pem"), "-CAkey", path("ca.key"), "-set_serial", String(serial++), "-days", "2", "-extfile", path(`${label}.ext`), "-out", path(`${label}.pem`));
-    return { chain: readFileSync(path(`${label}.pem`), "utf8"), key: readFileSync(path(`${label}.key`), "utf8") };
+    // OpenSSL writes CRLF on Windows, which a textarea normalizes to LF.
+    const pem = (name: string) => readFileSync(path(name), "utf8").replaceAll("\r\n", "\n");
+    return { chain: pem(`${label}.pem`), key: pem(`${label}.key`) };
   };
   return { ca: readFileSync(path("ca.pem"), "utf8"), issue, dispose: () => rmSync(dir, { recursive: true, force: true }) };
 }

@@ -49,7 +49,7 @@ function Capabilities({ node }: { node: Node }) {
         { term: "Docker", value: value(capabilities.docker) },
         { term: "Docker Compose", value: value(capabilities.compose) },
         { term: "Worker protocol", value: <span className="font-mono text-xs">{capabilities.protocol}</span> },
-        { term: "Ready for resources", value: capabilities.ready ? "Yes" : "No" },
+        { term: "Ready at last verification", value: capabilities.ready ? "Yes" : "No" },
       ]}
     />
   );
@@ -137,6 +137,14 @@ function NodeDetail({ node }: { node: Node }) {
         </div>
       )}
 
+      {node.state === "unreachable" && (
+        <div className="px-4 pt-4 sm:px-6">
+          <Notice tone="error" title="This node is unreachable">
+            {nodeStates.unreachable.description} Operations for its resources wait until it can be reached again.
+          </Notice>
+        </div>
+      )}
+
       {renew.data && (
         <EnrollmentPanel enrollment={renew.data} nodeId={node.id} initialState={renewedFrom} onClose={() => renew.reset()} />
       )}
@@ -178,8 +186,8 @@ function NodeDetail({ node }: { node: Node }) {
       </div>
       {view === "Overview" && <>
         <Section title="Status">
-          <p className="text-[13px] text-fg-muted">{info?.description}</p>
-          <p className="mt-2 text-xs text-fg-subtle">
+          {node.state !== "unreachable" && <p className="mb-2 text-[13px] text-fg-muted">{info?.description}</p>}
+          <p className="text-xs text-fg-subtle">
             {node.last_checked_at ? (
               <>
                 Connectivity last checked <RelativeTime value={node.last_checked_at} />. Cove re-checks nodes periodically.

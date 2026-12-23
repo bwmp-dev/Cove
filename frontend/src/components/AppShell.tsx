@@ -198,7 +198,7 @@ function MobileHeader({ fetching }: { fetching: boolean }) {
             aria-expanded={open}
             aria-controls="mobile-navigation"
             onClick={() => setOpenOn(open ? null : location)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-raised px-2.5 text-[13px] text-fg hover:bg-hover"
+            className="inline-flex h-8 pointer-coarse:h-10 items-center gap-1.5 rounded-md border border-line-strong bg-raised px-2.5 text-[13px] text-fg hover:bg-hover"
           >
             {open ? <X aria-hidden className="size-4" /> : <Menu aria-hidden className="size-4" />}
             Menu
@@ -240,7 +240,22 @@ function EnrolmentRequired() {
   );
 }
 
+// The router removes the old page's focused control with the page, which drops focus to the document. Focus that is
+// still inside the page, such as on a section tab, stays where it is.
+function useFocusOnNavigation() {
+  const path = useRouterState({ select: (state) => state.resolvedLocation?.pathname });
+  const previous = useRef(path);
+  useEffect(() => {
+    if (previous.current === path) return;
+    const initial = previous.current === undefined;
+    previous.current = path;
+    const main = document.getElementById("main");
+    if (!initial && main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
+  }, [path]);
+}
+
 export function AppShell() {
+  useFocusOnNavigation();
   const online = useOnline();
   const session = useSession();
   const fetching = useIsFetching() > 0;

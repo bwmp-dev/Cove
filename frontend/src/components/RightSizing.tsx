@@ -2,10 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { sizingQuery, type ServiceSizing } from "../api/advice";
 import { isStatus } from "../api/client";
 import type { ServiceLimits } from "../api/types";
-import { formatAbsolute } from "../lib/format";
 import { tableHeadClass, tableRowClass } from "../lib/styles";
 import { formatBinaryBytes, formatPercent } from "../lib/telemetry";
-import { RelativeTime } from "./RelativeTime";
+import { AbsoluteTime, RelativeTime } from "./RelativeTime";
 import { LoadingRows, Notice, QueryError, Section } from "./ui";
 
 function configured(limit: ServiceLimits | undefined) {
@@ -36,7 +35,7 @@ function SizingRow({ item, limit }: { item: ServiceSizing; limit: ServiceLimits 
           {item.hours} distinct {item.hours === 1 ? "hour" : "hours"}, {item.samples.toLocaleString("en")} samples, last{" "}
           <RelativeTime value={item.last_sample} />
           <span className="sr-only">
-            , from {formatAbsolute(item.first_sample)} to {formatAbsolute(item.last_sample)}
+            , from <AbsoluteTime value={item.first_sample} /> to <AbsoluteTime value={item.last_sample} />
           </span>
         </p>
       </td>

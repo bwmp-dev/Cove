@@ -6,7 +6,7 @@ import { DependencyMap } from "../components/DependencyMap";
 import { EnvironmentResources } from "../components/PrivateConnections";
 import { EnvironmentSuspensionSection } from "../components/EnvironmentSuspension";
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { getRouteApi, Link, Outlet, useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import { FileCog, Folder, GitBranch, Layers, Plus } from "lucide-react";
 import { createContext, Fragment, use, useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage } from "../api/client";
@@ -284,6 +284,7 @@ function ProjectFrame({ project, workloads, environmentId, crumbsRoot }: { proje
         }
         icon={<Folder className="size-4" />}
         title={project.name}
+        documentTitle={current ? `${current.name} · ${project.name}` : project.name}
         description={
           <MetaList>
             <span key="environments">{countLabel(environments.length, "environment")}</span>
@@ -318,8 +319,9 @@ function ProjectFrame({ project, workloads, environmentId, crumbsRoot }: { proje
 
 function ProjectTabs({ project, resources, inPreview }: { project: Project; resources: WorkloadSummary[]; inPreview: boolean }) {
   const previews = previewEnvironments(project);
+  const path = useLocation({ select: (location) => location.pathname });
   return (
-    <TabNav label="Project sections">
+    <TabNav label="Project sections" current={path}>
       <Link to="/projects/$projectId" params={{ projectId: project.id }} activeOptions={{ exact: true }} className={tabLinkClass}>
         Overview
       </Link>

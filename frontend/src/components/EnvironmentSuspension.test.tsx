@@ -61,6 +61,14 @@ it("asks for confirmation before requesting a pause and shows queued progress, n
   expect(screen.getByRole("button", { name: "Resume environment" })).toBeInTheDocument();
 });
 
+it("leaves out the per-resource list while nothing is paused or blocked", async () => {
+  serve(() => Promise.resolve({ paused: false, phase: "active", resources: [resource()] }));
+  renderSection();
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Pause state of resources in staging" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Pause environment" })).toBeEnabled();
+});
+
 it("lists what each resource will do on resume and links its operation", async () => {
   serve(() =>
     Promise.resolve({
