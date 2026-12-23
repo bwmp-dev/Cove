@@ -1,25 +1,25 @@
 import { storedProjects } from "../lib/project-history";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Folder, Plus, Search, Star, ChevronDown } from "lucide-react";
+import { ChevronRight, Folder, Plus, Star } from "lucide-react";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage } from "../api/client";
 import { pinsQuery, useSetPin } from "../api/organization";
 import { projectsQuery, useCreateEnvironment, useCreateProject, type Project } from "../api/projects";
 import { nodesQuery, workloadsQuery } from "../api/queries";
 import type { WorkloadSummary } from "../api/types";
-import { StatusDot } from "../components/status";
-import { ViewSwitcher } from "../components/ViewSwitcher";
+import { StatusLabel } from "../components/status";
 import { healthStatuses, resourceHealth } from "../lib/resource-health";
 import { Checkbox } from "../components/Checkbox";
 import { PlacementRow } from "../components/EnvironmentList";
+import { FilterSelect, FilterToolbar, NoMatches } from "../components/FilterToolbar";
 import { ClientPagination } from "../components/ListPagination";
 import { Button, EmptyState, Field, LoadingRows, Notice, PageHeader, QueryError, Section } from "../components/ui";
-import { countLabel, productionEnvironments, previewEnvironments } from "../lib/hierarchy";
+import { countLabel, nodeNames, productionEnvironments, previewEnvironments } from "../lib/hierarchy";
 import { useOnline } from "../lib/hooks";
 import { canCreateProjects } from "../lib/permissions";
 import { useSession } from "../lib/session";
-import { buttonClass, inputClass, linkClass } from "../lib/styles";
+import { buttonClass, inputClass, linkClass, listLinkClass } from "../lib/styles";
 
 function CreateProject({ onClose }: { onClose: () => void }) {
   const id = useId();
@@ -111,97 +111,93 @@ function CreateProject({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ProjectGroup({ project, resources }: { project: Project; resources: WorkloadSummary[] }) {
-  const inProject = resources;
-  const shared = inProject.filter((resource) => !resource.environment_id);
-  const environments = productionEnvironments(project);
-  const previews = previewEnvironments(project).length;
-  return (
-    <li>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-panel px-3 py-2">
-        <h2 id={`project-${project.id}`} className="min-w-0 max-w-full">
-          <Link
-            to="/projects/$projectId"
-            params={{ projectId: project.id }}
-            className="inline-flex max-w-full items-center gap-2 rounded text-sm font-semibold text-fg hover:underline hover:decoration-fg-subtle hover:underline-offset-4"
-          >
-            <Folder aria-hidden className="size-4 shrink-0 text-fg-muted" />
-            <span className="min-w-0 break-words">{project.name}</span>
-          </Link>
-        </h2>
-        <p className="text-xs text-fg-muted tabular-nums">
-          {countLabel(environments.length, "environment")}
-          {previews > 0 && ` · ${countLabel(previews, "preview")}`} · {countLabel(inProject.length, "resource")}
-        </p>
-      </div>
-      {environments.length === 0 && shared.length === 0 ? (
-        <p className="border-t border-line px-3 py-2.5 text-[13px] text-fg-muted sm:pl-9">
-          No environments yet.{" "}
-          <Link to="/projects/$projectId" params={{ projectId: project.id }} className={linkClass}>
-            Open {project.name}
-          </Link>
-        </p>
-      ) : (
-        <ul aria-label={`Environments in ${project.name}`} className="divide-y divide-line border-t border-line">
-          {shared.length > 0 && <PlacementRow projectId={project.id} name="Project resources" resources={shared} indent />}
-          {environments.map((environment) => (
-            <PlacementRow
-              key={environment.id}
-              projectId={project.id}
-              environmentId={environment.id}
-              name={environment.name}
-              resources={inProject.filter((resource) => resource.environment_id === environment.id)}
-              indent
-            />
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
+const pageSize = 20;
 
+const directoryFilters = { all: "All projects", issues: "Needs attention", pinned: "Pinned", previews: "With previews" };
+
+// The most urgent state in the project, with how many resources share it when they differ.
 function directoryStatus(items: WorkloadSummary[]) {
-  const states = new Set(items.map(resourceHealth));
-  const status = (["failed", "interrupted", "active", "stopped", "undeployed", "deployed"] as const).find((id) => states.has(id));
-  return healthStatuses.find((s) => s.id === status);
+  const states = items.map(resourceHealth);
+  const id = (["failed", "interrupted", "active", "stopped", "undeployed", "deployed"] as const).find((state) => states.includes(state));
+  const status = healthStatuses.find((item) => item.id === id);
+  if (!status) return undefined;
+  const count = states.filter((state) => state === id).length;
+  return { ...status, label: count === items.length ? status.label : `${count} of ${items.length} ${status.label.toLowerCase()}` };
 }
 
-function PinnedProject({ project, items }: { project: Project; items: WorkloadSummary[] }) {
-  const placements = [{ id: "", name: "Project resources" }, ...project.environments]
-    .map(({ id, name }) => ({ id, name, status: directoryStatus(items.filter((item) => (item.environment_id ?? "") === id)) }))
-    .filter((placement) => placement.id || placement.status);
+function environmentsText(project: Project) {
+  const previews = previewEnvironments(project).length;
+  const names = productionEnvironments(project)
+    .map((environment) => environment.name)
+    .join(", ");
+  return [names, previews > 0 && countLabel(previews, "preview")].filter(Boolean).join(" · ") || "No environments";
+}
+
+function ProjectPlacements({ project, resources }: { project: Project; resources: WorkloadSummary[] }) {
+  const shared = resources.filter((resource) => !resource.environment_id);
+  const environments = productionEnvironments(project);
+  if (environments.length === 0 && shared.length === 0) {
+    return (
+      <p className="border-t border-line bg-panel py-2.5 pr-3 pl-9 text-[13px] text-fg-muted pointer-coarse:pl-12">
+        No environments yet.{" "}
+        <Link to="/projects/$projectId" params={{ projectId: project.id }} className={linkClass}>
+          Open {project.name}
+        </Link>
+      </p>
+    );
+  }
   return (
-    <Link
-      className="min-w-0 space-y-2 rounded-md border border-line px-3 py-2 text-[13px] hover:bg-raised"
-      to="/projects/$projectId"
-      params={{ projectId: project.id }}
-    >
-      <span className="flex justify-between gap-2">
-        <span className="truncate font-medium">{project.name}</span>
-        <span className="shrink-0 text-xs text-fg-muted">{countLabel(items.length, "resource")}</span>
-      </span>
-      <span className="flex gap-0.5 overflow-hidden rounded-sm">
-        {placements.map(({ id, name, status }) => (
-          <span key={id} className={`h-1 flex-1 ${status?.bar ?? "bg-line"}`} title={name + " / " + (status?.label ?? "Empty")}>
-            <span className="sr-only">
-              {name} / {status?.label ?? "Empty"}
-            </span>
-          </span>
-        ))}
-      </span>
-    </Link>
+    <ul aria-label={`Environments in ${project.name}`} className="divide-y divide-line border-t border-line bg-panel">
+      {shared.length > 0 && <PlacementRow projectId={project.id} name="Project resources" resources={shared} indent />}
+      {environments.map((environment) => (
+        <PlacementRow
+          key={environment.id}
+          projectId={project.id}
+          environmentId={environment.id}
+          name={environment.name}
+          resources={resources.filter((resource) => resource.environment_id === environment.id)}
+          indent
+        />
+      ))}
+    </ul>
   );
 }
 
-function Directory({ projects, resources }: { projects: Project[]; resources: WorkloadSummary[] }) {
-  const session = useSession();
-  const pins = useQuery(pinsQuery);
-  const setPin = useSetPin();
-  const [recent] = useState(() => storedProjects(`cove.projects.${session?.user_id}.${session?.team_id}.recent`));
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "issues" | "pinned" | "previews">("all");
-  const [expanded, setExpanded] = useState("");
-  const needle = query.trim().toLowerCase();
+function SearchMatches({ project, resources, needle }: { project: Project; resources: WorkloadSummary[]; needle: string }) {
+  const environments = project.environments.filter((environment) => environment.name.toLowerCase().includes(needle));
+  const matches = resources.filter((resource) => resource.name.toLowerCase().includes(needle));
+  if (environments.length === 0 && matches.length === 0) return null;
+  return (
+    <ul aria-label={`Matches in ${project.name}`} className="flex flex-wrap gap-x-4 gap-y-1 pr-3 pb-2.5 pl-9 text-xs pointer-coarse:pl-12">
+      {environments.map((environment) => (
+        <li key={environment.id} className="min-w-0 wrap-anywhere">
+          <Link className={listLinkClass} to="/projects/$projectId/environments/$environmentId" params={{ projectId: project.id, environmentId: environment.id }}>
+            <span className="font-normal text-fg-muted">Environment /</span>{" "}
+            {environment.name}
+          </Link>
+        </li>
+      ))}
+      {matches.map((resource) => (
+        <li key={resource.id} className="min-w-0 wrap-anywhere">
+          <Link className={listLinkClass} to="/resources/$resourceId" params={{ resourceId: resource.id }}>
+            <span className="font-normal text-fg-muted">{resource.environment ?? "Project"} /</span>{" "}
+            {resource.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface ProjectEntry {
+  project: Project;
+  items: WorkloadSummary[];
+  status: ReturnType<typeof directoryStatus>;
+  pinned: boolean;
+}
+
+// Pinned projects first, then by name.
+function directoryEntries(projects: Project[], resources: WorkloadSummary[], pinnedIds: Set<string>): ProjectEntry[] {
   const byProject = new Map<string, WorkloadSummary[]>();
   for (const resource of resources) {
     if (!resource.project_id) continue;
@@ -209,178 +205,171 @@ function Directory({ projects, resources }: { projects: Project[]; resources: Wo
     if (group) group.push(resource);
     else byProject.set(resource.project_id, [resource]);
   }
-  const pinnedIds = new Set(pins.data?.filter((pin) => pin.kind === "project").map((pin) => pin.id));
-  const entries = projects
+  return projects
     .map((project) => {
       const items = byProject.get(project.id) ?? [];
       return { project, items, status: directoryStatus(items), pinned: pinnedIds.has(project.id) };
     })
-    .sort((a, b) => a.project.name.localeCompare(b.project.name));
-  const visible = entries.filter(({ project, items, status, pinned }) => {
-    if (filter === "issues" && status?.id !== "failed" && status?.id !== "interrupted") return false;
-    if (filter === "pinned" && !pinned) return false;
-    if (filter === "previews" && !previewEnvironments(project).length) return false;
-    return !needle || [project, ...project.environments, ...items].some((item) => item.name.toLowerCase().includes(needle));
-  });
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.project.name.localeCompare(b.project.name));
+}
+
+function matchesFilter({ project, status, pinned }: ProjectEntry, filter: keyof typeof directoryFilters) {
+  if (filter === "issues") return status?.id === "failed" || status?.id === "interrupted";
+  if (filter === "pinned") return pinned;
+  return filter === "all" || previewEnvironments(project).length > 0;
+}
+
+function matchesSearch({ project, items }: ProjectEntry, needle: string) {
+  return !needle || [project, ...project.environments, ...items].some((item) => item.name.toLowerCase().includes(needle));
+}
+
+function ProjectRow({
+  entry: { project, items, status, pinned },
+  needle,
+  open,
+  pinsPending,
+  onToggle,
+  onPin,
+}: {
+  entry: ProjectEntry;
+  needle: string;
+  open: boolean;
+  pinsPending: boolean;
+  onToggle: () => void;
+  onPin: () => void;
+}) {
+  const environments = environmentsText(project);
+  const nodes = nodeNames(items).join(", ");
+  return (
+    <li className="min-w-0">
+      {/* The name link covers the row; the two buttons sit above it. */}
+      <div className="group relative flex min-h-11 items-center px-1.5 hover:bg-raised">
+        <button
+          type="button"
+          aria-label={`Inspect ${project.name}`}
+          title={open ? "Hide environments" : "Show environments"}
+          aria-expanded={open}
+          className="relative z-10 grid size-7 shrink-0 place-items-center rounded-md text-fg-subtle hover:text-fg pointer-coarse:size-10"
+          onClick={onToggle}
+        >
+          <ChevronRight aria-hidden className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+        </button>
+        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 py-2 pl-0.5 text-xs text-fg-muted @2xl:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_10rem_6rem] @4xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,0.8fr)_10rem_6rem]">
+          <Link
+            className="col-span-2 truncate rounded text-[13px] font-medium text-fg group-hover:underline group-hover:decoration-fg-subtle group-hover:underline-offset-4 after:absolute after:inset-0 @2xl:col-span-1"
+            title={project.name}
+            to="/projects/$projectId"
+            params={{ projectId: project.id }}
+          >
+            {project.name}
+          </Link>
+          <span className="hidden truncate @2xl:block" title={environments}>
+            {environments}
+          </span>
+          <span className="hidden truncate @4xl:block" title={nodes}>
+            {nodes}
+          </span>
+          <span className={status ? "" : "hidden @2xl:block"}>
+            {status && <StatusLabel tone={status.tone} label={status.label} pulse={status.id === "active"} />}
+          </span>
+          <span className={`tabular-nums @2xl:text-right ${status ? "text-right" : ""}`}>{items.length ? countLabel(items.length, "resource") : "No resources"}</span>
+        </div>
+        <button
+          type="button"
+          className="relative z-10 ml-1.5 grid size-7 shrink-0 place-items-center rounded-md text-fg-subtle hover:text-fg aria-pressed:text-warn pointer-coarse:size-10"
+          aria-label={`Pin ${project.name}`}
+          title={pinned ? "Unpin project" : "Pin to the top"}
+          aria-pressed={pinned}
+          disabled={pinsPending}
+          onClick={onPin}
+        >
+          <Star className="size-3.5" aria-hidden fill={pinned ? "currentColor" : "none"} />
+        </button>
+      </div>
+      {needle && <SearchMatches project={project} resources={items} needle={needle} />}
+      {open && <ProjectPlacements project={project} resources={items} />}
+    </li>
+  );
+}
+
+function Directory({ projects, resources }: { projects: Project[]; resources: WorkloadSummary[] }) {
+  const session = useSession();
+  const pins = useQuery(pinsQuery);
+  const setPin = useSetPin();
+  const [recentIds] = useState(() => storedProjects(`cove.projects.${session?.user_id}.${session?.team_id}.recent`));
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<keyof typeof directoryFilters>("all");
+  const [expanded, setExpanded] = useState("");
+  const needle = query.trim().toLowerCase();
+  const filtering = needle !== "" || filter !== "all";
+  const pinnedIds = new Set(pins.data?.filter((pin) => pin.kind === "project").map((pin) => pin.id));
+  const visible = directoryEntries(projects, resources, pinnedIds).filter((entry) => matchesFilter(entry, filter) && matchesSearch(entry, needle));
+  // Shortcuts only help once the directory is longer than the page that already lists every project.
+  const recent =
+    filtering || projects.length <= pageSize ? [] : recentIds.flatMap((id) => projects.find((project) => project.id === id) ?? []);
+
+  function reset() {
+    setQuery("");
+    setFilter("all");
+  }
 
   return (
-    <Section title="Project directory" description={`${visible.length} of ${projects.length} projects`}>
-      <label className="relative block">
-        <Search aria-hidden className="absolute top-2.5 left-3 size-4 text-fg-muted" />
-        <input
-          type="search"
-          aria-label="Search projects, environments and resources"
-          className={inputClass + " h-10 pl-10!"}
-          placeholder="Search projects, environments and resources"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <ViewSwitcher
+    <Section title="Project directory" flush>
+      <FilterToolbar
         label="Filter projects"
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: "all", label: "All projects" },
-          { value: "issues", label: "Needs attention" },
-          { value: "pinned", label: "Pinned" },
-          { value: "previews", label: "With previews" },
-        ]}
-      />
-      {pins.isError && <QueryError what="pinned projects" error={pins.error} onRetry={() => void pins.refetch()} retrying={pins.isFetching} />}
-      {setPin.isError && (
-        <Notice tone="error" title="Could not change the pin">
-          {errorMessage(setPin.error)}
-        </Notice>
+        search={query}
+        onSearch={setQuery}
+        searchPlaceholder="Search projects and resources"
+        active={filtering}
+        onReset={reset}
+        summary={filtering ? `${visible.length} of ${projects.length} projects` : countLabel(projects.length, "project")}
+      >
+        <FilterSelect id="filter-projects" label="Show" value={filter} onChange={(value) => setFilter(value as typeof filter)}>
+          {Object.entries(directoryFilters).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </FilterSelect>
+      </FilterToolbar>
+      {(pins.isError || setPin.isError) && (
+        <div className="space-y-2 border-b border-line p-3">
+          {pins.isError && <QueryError what="pinned projects" error={pins.error} onRetry={() => void pins.refetch()} retrying={pins.isFetching} />}
+          {setPin.isError && (
+            <Notice tone="error" title="Could not change the pin">
+              {errorMessage(setPin.error)}
+            </Notice>
+          )}
+        </div>
       )}
-      {!needle && filter === "all" && recent.some((id) => projects.some((project) => project.id === id)) && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-line py-3 text-xs text-fg-muted">
+      {recent.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-3 py-2 text-xs text-fg-muted">
           Recently opened
-          {recent
-            .map((id) => projects.find((p) => p.id === id))
-            .map(
-              (project) =>
-                project && (
-                  <Link key={project.id} className={linkClass + " wrap-anywhere"} to="/projects/$projectId" params={{ projectId: project.id }}>
-                    {project.name}
-                  </Link>
-                ),
-            )}
+          {recent.map((project) => (
+            <Link key={project.id} className={`${listLinkClass} wrap-anywhere`} to="/projects/$projectId" params={{ projectId: project.id }}>
+              {project.name}
+            </Link>
+          ))}
         </div>
       )}
-      {!needle && filter === "all" && entries.some((e) => e.pinned) && (
-        <div className="space-y-2 py-3">
-          <h3 className="text-xs font-medium text-fg-muted">Pinned</h3>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-            {entries
-              .filter((e) => e.pinned)
-              .map(({ project, items }) => (
-                <PinnedProject key={project.id} project={project} items={items} />
-              ))}
-          </div>
-        </div>
-      )}
-      <ClientPagination rows={visible} pageSize={20} resetKey={`${needle}|${filter}`} label="Project pages" noun="projects">
+      {visible.length === 0 && <NoMatches what="projects" onReset={reset} />}
+      <ClientPagination rows={visible} pageSize={pageSize} resetKey={`${needle}|${filter}`} label="Project pages" noun="projects">
         {(rows) => (
-      <ul aria-label="Projects" className="grid items-start gap-x-5 md:grid-cols-2 xl:grid-cols-4">
-        {rows.map(({ project, items, status, pinned }) => (
-          <li
-            key={project.id}
-            className={expanded === project.id ? "col-span-full min-w-0 border-b border-line bg-panel" : "min-w-0 border-b border-line"}
-          >
-            <div className="flex min-h-11 items-center gap-2 text-[13px]">
-              <div className="min-w-0 flex-1 py-2">
-                <Link
-                  className="block truncate rounded font-medium hover:underline"
-                  title={project.name}
-                  to="/projects/$projectId"
-                  params={{ projectId: project.id }}
-                >
-                  {project.name}
-                </Link>
-                <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-muted tabular-nums">
-                  {status && (
-                    <>
-                      <StatusDot tone={status.tone} />
-                      <span>{status.label}</span>
-                      <span aria-hidden>·</span>
-                    </>
-                  )}
-                  <span>{items.length ? countLabel(items.length, "resource") : "No resources"}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                className="p-1.5 pointer-coarse:p-3 text-fg-subtle hover:text-fg aria-pressed:text-warn"
-                aria-label={`Pin ${project.name}`}
-                aria-pressed={pinned}
-                disabled={pins.isPending}
-                onClick={() => setPin.mutate({ kind: "project", id: project.id, pinned: !pinned })}
-              >
-                <Star className="size-3.5" aria-hidden fill={pinned ? "currentColor" : "none"} />
-              </button>
-              <button
-                type="button"
-                aria-label={`Inspect ${project.name}`}
-                aria-expanded={expanded === project.id}
-                className="p-1.5 pointer-coarse:p-3 text-fg-muted hover:text-fg"
-                onClick={() => setExpanded(expanded === project.id ? "" : project.id)}
-              >
-                <ChevronDown aria-hidden className={expanded === project.id ? "size-4 rotate-180" : "size-4"} />
-              </button>
-            </div>
-            {needle &&
-              project.environments
-                .filter((env) => env.name.toLowerCase().includes(needle))
-                .map((env) => (
-                  <Link
-                    key={env.id}
-                    className={linkClass + " block py-2 pl-4 text-xs wrap-anywhere"}
-                    to="/projects/$projectId/environments/$environmentId"
-                    params={{ projectId: project.id, environmentId: env.id }}
-                  >
-                    Environment / {env.name}
-                  </Link>
-                ))}
-            {needle &&
-              items
-                .filter((r) => r.name.toLowerCase().includes(needle))
-                .map((r) => (
-                  <Link
-                    key={r.id}
-                    className={linkClass + " block py-1 pl-4 text-xs wrap-anywhere"}
-                    to="/resources/$resourceId"
-                    params={{ resourceId: r.id }}
-                  >
-                    {r.environment ?? "Project"} / {r.name}
-                  </Link>
-                ))}
-            {expanded === project.id && (
-              <ul className="col-span-full">
-                <ProjectGroup project={project} resources={items} />
-              </ul>
-            )}
-          </li>
-        ))}
-      </ul>
+          <ul aria-label="Projects" className="divide-y divide-line">
+            {rows.map((entry) => (
+              <ProjectRow
+                key={entry.project.id}
+                entry={entry}
+                needle={needle}
+                open={expanded === entry.project.id}
+                pinsPending={pins.isPending}
+                onToggle={() => setExpanded(expanded === entry.project.id ? "" : entry.project.id)}
+                onPin={() => setPin.mutate({ kind: "project", id: entry.project.id, pinned: !entry.pinned })}
+              />
+            ))}
+          </ul>
         )}
       </ClientPagination>
-
-      {!visible.length && (
-        <EmptyState
-          title="No matching projects"
-          action={
-            <Button
-              onClick={() => {
-                setQuery("");
-                setFilter("all");
-              }}
-            >
-              Reset filters
-            </Button>
-          }
-        />
-      )}
     </Section>
   );
 }

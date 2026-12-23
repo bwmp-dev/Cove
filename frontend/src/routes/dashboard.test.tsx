@@ -108,7 +108,8 @@ it("filters pinned projects and shows matching resources with their project", as
   await waitFor(() => expect(pin).toBeEnabled());
   fireEvent.click(pin);
   await screen.findByRole("button", { name: "Pin Finance", pressed: true });
-  fireEvent.click(screen.getByRole("button", { name: "Pinned" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Show" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Pinned" }));
   expect(screen.queryByText("Docs")).toBeNull();
   fireEvent.change(screen.getByRole("searchbox"), {target:{value:"bill"}});
   expect(screen.getByRole("link", {name:"Project / billing"})).toHaveAttribute("href", "/resources/0");
