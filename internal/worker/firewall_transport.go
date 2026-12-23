@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
@@ -37,6 +38,9 @@ func RunHostFirewall(ctx context.Context, input io.Reader, output io.Writer) err
 		return err
 	}
 	result, err := runHostFirewall(ctx, request.Root, request.Owner, request.Control, snapshotHostCommand)
+	if recordErr := recordUnscheduledHost(ctx, "/", request.Root, request.Owner, snapshotHostCommand); recordErr != nil {
+		fmt.Fprintln(os.Stderr, "Cove host schedule check:", recordErr)
+	}
 	response := struct {
 		State FirewallResult `json:"state"`
 		Error string         `json:"error,omitempty"`

@@ -199,6 +199,70 @@ func TestListenerMergeLegacyScheduleMustBeResaved(t *testing.T) {
 	}
 }
 
+func TestFirewallScopeDoesNotImplyLegacyHostSchedule(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("native host policy ownership requires Linux root")
+	}
+	inactive := func(context.Context, ...string) (string, error) { return "inactive", nil }
+	setup := func(t *testing.T) (*Engine, string, string) {
+		t.Helper()
+		e, host := &Engine{Root: t.TempDir()}, t.TempDir()
+		owner, err := e.backupHelperOwner(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, directory := range []string{filepath.Join(e.Root, "host-maintenance"), filepath.Join(e.Root, "node-changes"), filepath.Join(host, "etc", "systemd", "system"), filepath.Join(host, "run", "systemd", "system")} {
+			if err := os.MkdirAll(directory, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return e, host, owner
+	}
+	t.Run("no schedule", func(t *testing.T) {
+		e, host, owner := setup(t)
+		if err := recordUnscheduledHost(t.Context(), host, e.Root, owner, inactive); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.requireInterlockedHostSchedule(); err != nil {
+			t.Fatal("firewall inspection blocked node changes", err)
+		}
+	})
+	t.Run("no systemd", func(t *testing.T) {
+		e, host, owner := setup(t)
+		if err := os.RemoveAll(filepath.Join(host, "run")); err != nil {
+			t.Fatal(err)
+		}
+		run := func(context.Context, ...string) (string, error) { return "", errors.New("systemctl unavailable") }
+		if err := recordUnscheduledHost(t.Context(), host, e.Root, owner, run); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.requireInterlockedHostSchedule(); err != nil {
+			t.Fatal("a host that cannot run schedules blocked node changes", err)
+		}
+	})
+	for _, suffix := range []string{".service", ".timer"} {
+		t.Run("legacy"+suffix, func(t *testing.T) {
+			e, host, owner := setup(t)
+			if err := os.WriteFile(filepath.Join(host, "etc", "systemd", "system", hostPolicyUnit(owner)+suffix), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := recordUnscheduledHost(t.Context(), host, e.Root, owner, inactive); err != nil {
+				t.Fatal(err)
+			}
+			if e.requireInterlockedHostSchedule() == nil {
+				t.Fatal("legacy schedule accepted")
+			}
+		})
+	}
+	t.Run("running service", func(t *testing.T) {
+		e, host, owner := setup(t)
+		active := func(context.Context, ...string) (string, error) { return "active", nil }
+		if recordUnscheduledHost(t.Context(), host, e.Root, owner, active) == nil || e.requireInterlockedHostSchedule() == nil {
+			t.Fatal("running legacy update accepted")
+		}
+	})
+}
+
 func TestListenerMergeNoProxyRecoveryDoesNotBlockLegacyWorker(t *testing.T) {
 	e := &Engine{Root: t.TempDir(), proxyUnsettled: true}
 	if err := os.MkdirAll(filepath.Join(e.Root, "host-maintenance"), 0700); err != nil {

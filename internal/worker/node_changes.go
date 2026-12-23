@@ -142,6 +142,31 @@ func (e *Engine) requireInterlockedHostSchedule() error {
 	return nil
 }
 
+// Firewall actions share the host-maintenance directory, so its presence alone does not prove that a
+// schedule from before the node maintenance lock exists. Only this host helper can see the systemd units.
+func recordUnscheduledHost(ctx context.Context, hostRoot, root, owner string, run snapshotCommand) error {
+	directory := filepath.Join(root, "node-changes")
+	if _, err := os.Lstat(directory); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(directory, "host-policy.json")); err == nil || !os.IsNotExist(err) {
+		return err
+	}
+	for _, suffix := range []string{".service", ".timer"} {
+		if _, err := os.Lstat(filepath.Join(hostRoot, "etc", "systemd", "system", hostPolicyUnit(owner)+suffix)); err == nil || !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(hostRoot, "run", "systemd", "system")); os.IsNotExist(err) {
+		return writeInterlockedHostSchedule(root, owner)
+	} else if err != nil {
+		return err
+	}
+	return markInterlockedHostSchedule(ctx, root, owner, run)
+}
+
 func markInterlockedHostSchedule(ctx context.Context, root, owner string, run snapshotCommand) error {
 	state, err := run(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState", "--value", hostPolicyUnit(owner)+".service")
 	if err != nil {
@@ -154,6 +179,10 @@ func markInterlockedHostSchedule(ctx context.Context, root, owner string, run sn
 	default:
 		return errors.New("host security service status is unknown; inspect and save the policy again before node changes")
 	}
+	return writeInterlockedHostSchedule(root, owner)
+}
+
+func writeInterlockedHostSchedule(root, owner string) error {
 	directory := filepath.Join(root, "node-changes")
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return err
