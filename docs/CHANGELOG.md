@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0](https://github.com/bwmp-dev/Cove/compare/v1.0.0...v1.1.0) (2026-12-23)
+
+
+### Features
+
+* **console:** redesign the desktop and mobile console and surface resource health ([e09bcc6](https://github.com/bwmp-dev/Cove/commit/e09bcc60106ef4922ee64a3a247b9d6bc980445d))
+
+
+### Bug Fixes
+
+* **console:** list projects in aligned rows instead of a grid ([e96a469](https://github.com/bwmp-dev/Cove/commit/e96a469ef13ce48a927091c96f1ff35d77999ec6))
+* **console:** resolve staging audit findings and polish shared UI ([e770ac7](https://github.com/bwmp-dev/Cove/commit/e770ac759942831440a57d7e81425143446797e9))
+* **worker:** preserve database identity and scope worker updates [worker-only] ([7437fef](https://github.com/bwmp-dev/Cove/commit/7437fef0f61709e13218f804797d1873447ba5c1))
+* **worker:** stop firewall checks from blocking listener changes ([867d08c](https://github.com/bwmp-dev/Cove/commit/867d08cfc1a6f68b1f113728f2011c4d327396fd))
+
 ## 1.0.0 (2026-11-28)
 
 
